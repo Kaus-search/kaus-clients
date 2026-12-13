@@ -1,0 +1,333 @@
+/**
+ * Integration tests against a real `kausd`.
+ *
+ * Skipped unless one is reachable. Point `KAUS_URL` at it; the default is
+ * `http://127.0.0.1:8099`, which is what the repo README tells you to start.
+ *
+ *   kausd --data-dir /tmp/kaus-sdk-data --addr 127.0.0.1:8099 \
+ *         --engine tantivy --no-cost-limits
+ */
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { KausClient, incr } from '../src/index.js';
+import type { IndexSchema } from '../src/index.js';
+
+const URL_ = process.env.KAUS_URL ?? 'http://127.0.0.1:8099';
+
+async function reachable(): Promise<boolean> {
+  const probe = new KausClient({ url: URL_, timeoutMs: 1000, retry: { retries: 0 } });
+  try {
+    await probe.health();
+    return true;
+  } catch {
+    return false;
+  } finally {
+    probe.close();
+  }
+}
+
+const SCHEMA: IndexSchema = {
+  id_field: 'id',
+  commit_interval_ms: 200,
+  fields: [
+    { name: 'id', type: 'keyword', stored: true, indexed: true, fast: true },
+    { name: 'title', type: 'text', analyzer: 'standard', positions: true, stored: true },
+    { name: 'author_id', type: 'keyword', stored: true, indexed: true, fast: true },
+    { name: 'created_at', type: 'date', stored: true, indexed: true, fast: true },
+    { name: 'published', type: 'bool', stored: true, indexed: true, fast: true },
+  ],
+  counters: [
+    { name: 'likes', type: 'i64', default: 0 },
+    { name: 'liked_by', type: 'i64_set' },
+  ],
+};
+
+const up = await reachable();
+
+test('integration', { skip: up ? false : `no kausd at ${URL_}` }, async (t) => {
+  const index = `ts_sdk_${Date.now()}`;
+  const client = new KausClient({ url: URL_, maxSockets: 4 });
+  t.after(async () => {
+    try {
+      await client.deleteIndex(index);
+    } finally {
+      client.close();
+    }
+  });
+
+  await t.test('create, get and list an index', async () => {
+    const created = await client.createIndex(index, SCHEMA);
+    assert.equal(created.created, true);
+
+    // Re-sending the identical schema is a no-op, which is why createIndex is
+    // safe to retry.
+    const again = await client.createIndex(index, SCHEMA);
+    assert.equal(again.created, false);
+
+    const info = await client.getIndex(index);
+    assert.equal(info.schema.name, index);
+    assert.equal(info.stats.num_docs, 0);
+    assert.ok((await client.listIndices()).includes(index));
+    assert.equal(await client.indexExists(index), true);
+    assert.equal(await client.indexExists(`${index}_nope`), false);
+  });
+
+  await t.test('index a document and search for it', async () => {
+    const ack = await client.indexDocument(
+      index,
+      {
+        id: 'p1',
+        title: 'Hello world',
+        author_id: 'a1',
+        created_at: 1765000000000,
+        published: true,
+      },
+      { refresh: true },
+    );
+    assert.equal(ack.result, 'created');
+    assert.equal(ack.version, 1);
+    assert.ok(ack.offset >= 0);
+
+    const found = await client.search(index, {
+      query: { type: 'match', field: 'title', text: 'hello' },
+      source: ['title'],
+    });
+    assert.equal(found.total, 1);
+    assert.equal(found.hits[0]!.id, 'p1');
+    assert.equal(found.hits[0]!.source!.title, 'Hello world');
+  });
+
+  await t.test('a counter bump changes the ranking without a reindex', async () => {
+    await client.indexDocument(
+      index,
+      {
+        id: 'p2',
+        title: 'Hello again',
+        author_id: 'a2',
+        created_at: 1765000500000,
+        published: true,
+      },
+      { refresh: true },
+    );
+
+    const before = await client.search(index, {
+      query: { type: 'match', field: 'title', text: 'hello' },
+    });
+    assert.equal(before.total, 2);
+
+    const bumped = await client.counters(index, 'p2', [incr('likes', 100)]);
+    assert.equal(bumped.result, 'updated');
+
+    // No refresh: the counter is read live during scoring.
+    const ranked = await client.search(index, {
+      query: {
+        type: 'script_score',
+        query: { type: 'match', field: 'title', text: 'hello' },
+        expr: 'score() * saturation(counter("likes"), 50.0)',
+        mode: 'replace',
+      },
+      source: ['title'],
+    });
+    assert.equal(ranked.hits[0]!.id, 'p2');
+    assert.ok(ranked.hits[0]!.score > ranked.hits[1]!.score);
+  });
+
+  await t.test('counter sets and params reach the expression', async () => {
+    await client.counters(index, 'p1', [{ kind: 'add_to_set', name: 'liked_by', values: [7, 9] }]);
+    const out = await client.search(index, {
+      query: {
+        type: 'script_filter',
+        query: { type: 'match_all' },
+        expr: 'contains(counter("liked_by"), param("viewer"))',
+      },
+      params: { viewer: 7 },
+    });
+    assert.deepEqual(
+      out.hits.map((h) => h.id),
+      ['p1'],
+    );
+  });
+
+  await t.test('field updates and upsert', async () => {
+    const out = await client.update(index, 'p3', [{ kind: 'set', field: 'title', value: 'Third' }], {
+      upsert: {
+        id: 'p3',
+        title: 'Third',
+        author_id: 'a1',
+        created_at: 1765001000000,
+        published: false,
+      },
+      refresh: true,
+    });
+    assert.equal(out.result, 'created');
+
+    await client.update(index, 'p3', [{ kind: 'set', field: 'published', value: true }], {
+      refresh: true,
+    });
+    const doc = await client.getDocument(index, 'p3');
+    assert.equal((doc.source as Record<string, unknown>).published, true);
+  });
+
+  await t.test('bulk reports a result per item in request order', async () => {
+    const out = await client.bulk(
+      index,
+      [
+        { op: 'index', doc: { id: 'b1', title: 'Bulk one', author_id: 'a3', created_at: 1, published: true } },
+        { op: 'index', doc: { id: 'b2', title: 'Bulk two', author_id: 'a3', created_at: 2, published: true } },
+        { op: 'counters', id: 'b1', ops: [incr('likes', 5)] },
+      ],
+      { refresh: true },
+    );
+    assert.equal(out.errors, false);
+    assert.equal(out.items.length, 3);
+    assert.deepEqual(
+      out.items.map((i) => i.item),
+      [0, 1, 2],
+    );
+  });
+
+  await t.test('count, mget and the document store', async () => {
+    const counted = await client.count(index, { type: 'term', field: 'published', value: true });
+    assert.ok(counted.count >= 3);
+
+    const many = await client.mget(index, ['p1', 'missing']);
+    assert.equal(many.docs.length, 2);
+    assert.equal(many.docs[0]!.found, true);
+    assert.equal(many.docs[1]!.found, false);
+
+    assert.equal(await client.tryGetDocument(index, 'missing'), null);
+  });
+
+  await t.test('collapse keeps one hit per group with inner hits', async () => {
+    const out = await client.search(index, {
+      query: { type: 'match_all' },
+      collapse: { field: 'author_id', inner_hits: 2 },
+      size: 10,
+      source: ['author_id'],
+    });
+    const authors = out.hits.map((h) => h.source!.author_id);
+    assert.equal(new Set(authors).size, authors.length, 'one hit per author');
+  });
+
+  await t.test('aggregations', async () => {
+    const out = await client.search(index, {
+      query: { type: 'match_all' },
+      size: 0,
+      aggs: {
+        by_author: { type: 'terms', field: 'author_id', size: 10 },
+        authors: { type: 'cardinality', field: 'author_id' },
+      },
+    });
+    assert.ok(out.aggs!.by_author);
+    assert.ok(out.aggs!.authors);
+  });
+
+  await t.test('analyze and explain', async () => {
+    const tokens = await client.analyze(index, { text: 'Hello World', field: 'title' });
+    assert.deepEqual(
+      tokens.tokens.map((t2) => t2.token),
+      ['hello', 'world'],
+    );
+
+    const why = await client.explain(index, {
+      id: 'p1',
+      query: { type: 'match', field: 'title', text: 'hello' },
+    });
+    assert.equal(why.id, 'p1');
+    assert.equal(why.matched, true);
+  });
+
+  await t.test('named queries', async () => {
+    const name = `${index}_feed`;
+    await client.putNamedQuery(name, {
+      index,
+      description: 'engagement ranking',
+      defaults: { boost: 1 },
+      template: {
+        index,
+        query: {
+          type: 'script_score',
+          query: { type: 'match_all' },
+          expr: 'saturation(counter("likes"), 50.0) * param("boost")',
+          mode: 'replace',
+        },
+        size: 5,
+      },
+    });
+    assert.ok((await client.listNamedQueries()).some((q) => q.name === name));
+
+    const ran = await client.runNamedQuery(name, { boost: 2 });
+    assert.ok(ran.hits.length > 0);
+
+    const gone = await client.deleteNamedQuery(name);
+    assert.equal(gone.deleted, true);
+  });
+
+  await t.test('cursor paging via scan', async () => {
+    const ids: string[] = [];
+    for await (const hit of client.scan(index, { query: { type: 'match_all' } }, { pageSize: 2 })) {
+      ids.push(hit.id);
+    }
+    assert.ok(ids.length >= 5);
+    assert.equal(new Set(ids).size, ids.length, 'no duplicates across pages');
+  });
+
+  await t.test('errors carry the server type', async () => {
+    await assert.rejects(
+      () => client.search(`${index}_nope`),
+      (e: unknown) => (e as { type: string }).type === 'index_not_found',
+    );
+    await assert.rejects(
+      () => client.indexDocument(index, { id: 'p1' }, { ifVersion: 0 }),
+      (e: unknown) => (e as { status: number }).status === 409,
+    );
+    await assert.rejects(
+      () =>
+        client.search(index, {
+          query: { type: 'script_score', query: { type: 'match_all' }, expr: 'nope(' },
+        }),
+      (e: unknown) => (e as { status: number }).status === 400,
+    );
+  });
+
+  await t.test('health, role, logging and metrics', async () => {
+    assert.equal((await client.health()).status, 'ok');
+    assert.equal((await client.ready())?.ready, true);
+    assert.equal((await client.clusterHealth()).status, 'green');
+    assert.ok(['leader', 'follower'].includes((await client.getRole()).role));
+
+    const level = (await client.getLogging()).level;
+    await client.setLogging('debug');
+    assert.equal((await client.getLogging()).level, 'debug');
+    await client.setLogging(level);
+
+    assert.match(await client.metrics(), /# (HELP|TYPE)/);
+  });
+
+  await t.test('delete a document', async () => {
+    const out = await client.deleteDocument(index, 'b2', { refresh: true });
+    assert.equal(out.result, 'deleted');
+    assert.equal(await client.tryGetDocument(index, 'b2'), null);
+  });
+
+  await t.test('the escape hatch reaches the Elasticsearch-compatible surface', async () => {
+    // JSON through `raw`.
+    const es = await client.raw<{ hits: { total: { value: number } } }>({
+      method: 'POST',
+      path: `/${index}/_search`,
+      body: { query: { match_all: {} } },
+      idempotent: true,
+    });
+    assert.ok(es.hits.total.value >= 1);
+
+    // Plain text through `rawText`: `_cat` is not JSON.
+    const cat = await client.rawText({ method: 'GET', path: '/_cat/health', idempotent: true });
+    assert.match(cat, /green|yellow|red/);
+  });
+
+  await t.test('snapshot', async () => {
+    const out = await client.snapshot();
+    assert.ok(out.snapshot.length > 0);
+  });
+});

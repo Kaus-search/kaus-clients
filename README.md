@@ -1,0 +1,171 @@
+# Kaus clients
+
+Client libraries for [Kaus](https://github.com/Kaus-search/kausd), a search
+engine for the case where the whole dataset fits on one machine. One client per
+language, in one repository, so a change to the API is one pull request rather
+than three.
+
+| Language | Directory | Package | Registry |
+| --- | --- | --- | --- |
+| TypeScript / JavaScript | [`clients/typescript`](clients/typescript) | `@kaus-search/client` | npm |
+| Python | [`clients/python`](clients/python) | `kaus-client` | PyPI |
+| Ruby | [`clients/ruby`](clients/ruby) | `kaus-client` | RubyGems |
+
+Each client has its own README with install instructions, a worked example and a
+complete API reference. Read that one; this page is about what they have in
+common.
+
+## What they cover
+
+All three wrap the whole native `/v1` surface:
+
+```
+GET    /v1/indices                        list indices
+PUT    /v1/indices/{index}                create from a schema
+GET    /v1/indices/{index}                schema and stats
+DELETE /v1/indices/{index}
+PUT    /v1/indices/{index}/_schema        adopt a new shard placement
+
+POST   /v1/indices/{index}/_doc           index a document
+POST   /v1/indices/{index}/_update        field-level update, optional upsert
+POST   /v1/indices/{index}/_counters      in-place counter ops
+GET    /v1/indices/{index}/_doc/{id}      document-store read
+DELETE /v1/indices/{index}/_doc/{id}
+POST   /v1/indices/{index}/_mget
+POST   /v1/indices/{index}/_bulk          newline-delimited operations
+POST   /v1/indices/{index}/_refresh       commit now
+
+POST   /v1/indices/{index}/_search
+POST   /v1/indices/{index}/_count
+POST   /v1/indices/{index}/_analyze
+POST   /v1/indices/{index}/_explain
+
+GET    /v1/q                              list named query templates
+PUT    /v1/q/{name}                       register one
+GET    /v1/q/{name}?...                   run it with parameters
+DELETE /v1/q/{name}
+
+GET    /v1/_cluster/role                  whether this node accepts writes
+PUT    /v1/_cluster/role                  promote or demote without a restart
+POST   /v1/_cluster/promote               take over shards whose leader is gone
+GET    /v1/_logging
+PUT    /v1/_logging                       change the log filter at runtime
+
+POST   /v1/_snapshot                      take a local snapshot
+GET    /v1/_snapshot                      list repositories
+PUT    /v1/_snapshot/{repo}               register one
+GET    /v1/_snapshot/{repo}
+DELETE /v1/_snapshot/{repo}
+PUT    /v1/_snapshot/{repo}/{name}        back up into it
+GET    /v1/_snapshot/{repo}/_all          what is in it
+DELETE /v1/_snapshot/{repo}/{name}
+POST   /v1/_snapshot/{repo}/{name}/_restore
+
+GET    /healthz                           liveness; never touches the engine
+GET    /readyz                            readiness
+GET    /_cluster/health                   cluster view, one probe per node
+GET    /metrics                           Prometheus
+```
+
+The Elasticsearch-compatible surface — `/{index}/_search`, `/_bulk`,
+`/_cat/*`, `/_search/scroll`, `/_index_template/*` and the rest — is reachable
+through each client's escape hatch (`raw`) but is not wrapped. If you are using
+Kaus through that surface you are probably using an existing Elasticsearch
+client already, which is the point of it existing.
+
+## What they have in common
+
+**Connection reuse.** Every client holds a pool and keeps connections alive. A
+client that opens a TCP connection per search spends longer in the handshake
+than Kaus spends searching — a counter bump is 0.06 ms on the server's own
+benchmark, which is less than a loopback connect. Pool size is configurable in
+all three.
+
+**Typed errors.** The server answers every failure with
+`{"error": {"type": "...", "message": "..."}}` and a status from its own
+error-to-status table. Each client turns that into an exception class carrying
+the server's `type`, the status, and the method and path that failed. Catch the
+class; the `type` is the stable discriminant, not the status, because
+`bad_request`, `schema`, `expr` and `query` are all 400.
+
+**The same retry rule.** Retry reads and idempotent writes; never retry a write
+that may already have been applied. Kaus applies every write as an event on an
+ordered log, there is no idempotency key in the API, and a connection reset
+cannot tell you whether the request arrived. Repeating an `incr` gives a number
+that is wrong and that nothing afterwards will correct, so the client fails the
+call instead. Backoff is exponential with full jitter; `Retry-After` on a 429 is
+honoured. Each README lists exactly which calls are retried.
+
+**Idiomatic, not transliterated.** TypeScript gets discriminated unions, real
+generics and promises. Python gets type hints, a sync client and an async one
+with the same methods. Ruby gets snake_case, `?` predicates, blocks and
+Enumerators. They are the same API, not the same code shape.
+
+## The parts of Kaus worth reaching for
+
+These are the reasons to use Kaus rather than a generic search engine, so all
+three clients make them first-class.
+
+**Counters.** A counter is a column mutated in place: a like or a view costs no
+read, no merge, no reindex and no commit, and it is read live during scoring.
+This is the engine's reason to exist.
+
+```ts
+await kaus.counters('posts', 'p1', [{ kind: 'incr', name: 'likes', by: 1 }]);
+```
+
+**Expression ranking.** A compiled expression over fast fields, live counters,
+per-request parameters and `now()` replaces or combines the query's score. No
+plugin, no scripting language with a sandbox.
+
+```
+score() * saturation(counter("likes"), 50.0)
+       * exp(-0.0000000058 * (now() - field("created_at")))
+       * (contains(param("followed"), field("author_id")) ? 1.6 : 1.0)
+```
+
+**Named queries.** The template holds the query, the ranking expression, the
+collapse and the sort, so a ranking change ships by re-registering the template
+rather than by releasing every client.
+
+**Collapse.** One hit per group, with `inner_hits` returning the next few within
+each group — a feed of one post per author, in one request.
+
+**The versioned document store.** `GET /v1/indices/{i}/_doc/{id}` is served from
+a map, not from the index, so it is immediately consistent and does not wait for
+a commit. `if_version` on a write gives create-if-absent and compare-and-set.
+
+## Development
+
+Each client is self-contained and has its own toolchain:
+
+```bash
+cd clients/typescript && npm install && npm test
+cd clients/python     && pip install -e ".[dev]" && pytest
+cd clients/ruby       && bundle install && bundle exec rake test
+```
+
+Unit tests mock the HTTP layer. Every client also has an integration suite that
+runs against a real server and skips itself when none is reachable:
+
+```bash
+# in a checkout of the server
+cargo build --release -p kaus-server
+./target/release/kausd --data-dir /tmp/kaus-sdk-data --addr 127.0.0.1:8099 \
+  --engine tantivy --no-cost-limits
+
+# then, in this repo
+KAUS_URL=http://127.0.0.1:8099 npm test     # and pytest, and rake test
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Versioning
+
+Each client is versioned and released independently, by a tag of the form
+`typescript-v0.1.0`, `python-v0.1.0` or `ruby-v0.1.0`. A client's major version
+does not track the server's.
+
+## Licence
+
+Apache 2.0, the same as the server. See [LICENSE](LICENSE).

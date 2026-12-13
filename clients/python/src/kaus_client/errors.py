@@ -1,0 +1,202 @@
+"""Errors.
+
+Every failure the server reports arrives as
+``{"error": {"type": ..., "message": ...}}`` with the status taken from the
+server's own error-to-status table. The ``type`` is stable -- the server
+documents it as the thing clients switch on -- so it is carried through
+unchanged rather than re-derived from the status code.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Optional
+
+__all__ = [
+    "KausError",
+    "KausAPIError",
+    "ConnectionFailed",
+    "IndexNotFound",
+    "DocNotFound",
+    "VersionConflict",
+    "AlreadyExists",
+    "BadRequest",
+    "Unauthenticated",
+    "Forbidden",
+    "TooCostly",
+    "TooManyRequests",
+    "ServerTimeout",
+    "ServerError",
+    "error_from_response",
+]
+
+
+class KausError(Exception):
+    """Anything this client raises."""
+
+
+class KausAPIError(KausError):
+    """The server answered, and the answer was an error."""
+
+    def __init__(
+        self,
+        *,
+        type: str,
+        message: str,
+        status: int,
+        method: str,
+        path: str,
+        body: Any = None,
+    ) -> None:
+        super().__init__(f"{status} {type}: {message} ({method} {path})")
+        #: The server's ``error.type``. Switch on this, not on the message.
+        self.type = type
+        self.message = message
+        self.status = status
+        self.method = method
+        self.path = path
+        #: The parsed body, when it was JSON.
+        self.body = body
+
+
+class IndexNotFound(KausAPIError):
+    """No such index. ``index_not_found``, 404."""
+
+
+class DocNotFound(KausAPIError):
+    """No such document in the document store. ``doc_not_found``, 404."""
+
+
+class VersionConflict(KausAPIError):
+    """``if_version`` did not match, or a create found a document. 409."""
+
+
+class AlreadyExists(KausAPIError):
+    """The index already exists with a different schema. 409."""
+
+
+class BadRequest(KausAPIError):
+    """The request itself is wrong. 400, including ``schema``, ``expr`` and ``query``."""
+
+
+class Unauthenticated(KausAPIError):
+    """Missing or unusable credentials. 401."""
+
+
+class Forbidden(KausAPIError):
+    """Authenticated and not permitted. 403."""
+
+
+class TooCostly(KausAPIError):
+    """More than this server will spend on one request.
+
+    400 rather than 429: the same request will fail again, so ask for less
+    rather than waiting.
+    """
+
+
+class TooManyRequests(KausAPIError):
+    """Rate limited. 429. ``retry_after`` comes from the ``Retry-After`` header."""
+
+    def __init__(self, *, retry_after: Optional[float] = None, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.retry_after = retry_after
+
+
+class ServerTimeout(KausAPIError):
+    """The server gave up on the request. 504."""
+
+
+class ServerError(KausAPIError):
+    """The server broke. 500."""
+
+
+class ConnectionFailed(KausError):
+    """The request never produced an HTTP answer.
+
+    DNS, connect, reset, or a client-side deadline. Whether the server applied
+    it is unknown, which is why non-idempotent writes are not retried on this.
+    """
+
+    def __init__(self, message: str, method: str, path: str) -> None:
+        super().__init__(f"{message} ({method} {path})")
+        self.method = method
+        self.path = path
+
+
+_BY_TYPE: dict[str, type[KausAPIError]] = {
+    "index_not_found": IndexNotFound,
+    "doc_not_found": DocNotFound,
+    "version_conflict": VersionConflict,
+    "already_exists": AlreadyExists,
+    "bad_request": BadRequest,
+    "schema": BadRequest,
+    "expr": BadRequest,
+    "query": BadRequest,
+    "unauthenticated": Unauthenticated,
+    "forbidden": Forbidden,
+    "too_costly": TooCostly,
+    "too_many_requests": TooManyRequests,
+    "timeout": ServerTimeout,
+    "storage": ServerError,
+    "internal": ServerError,
+}
+
+
+def _fallback_type(status: int) -> str:
+    if status == 401:
+        return "unauthenticated"
+    if status == 403:
+        return "forbidden"
+    if status == 404:
+        return "not_found"
+    if status == 409:
+        return "already_exists"
+    if status == 429:
+        return "too_many_requests"
+    if status == 504:
+        return "timeout"
+    if status >= 500:
+        return "internal"
+    return "bad_request"
+
+
+def error_from_response(
+    *,
+    status: int,
+    method: str,
+    path: str,
+    text: str,
+    retry_after: Optional[float] = None,
+) -> KausAPIError:
+    """Build the right error from a response.
+
+    A body that is not the standard envelope -- a proxy's HTML, an empty 502 --
+    still has to become a typed error, so the status picks the class and the raw
+    text becomes the message.
+    """
+    import json
+
+    etype: Optional[str] = None
+    message = text.strip()
+    body: Any = None
+    try:
+        body = json.loads(text)
+        if isinstance(body, dict) and isinstance(body.get("error"), dict):
+            envelope = body["error"]
+            etype = envelope.get("type")
+            message = envelope.get("message", message)
+    except ValueError:
+        pass
+
+    if not etype:
+        etype = _fallback_type(status)
+    if not message:
+        message = f"HTTP {status}"
+
+    cls = _BY_TYPE.get(etype, KausAPIError)
+    kwargs: dict[str, Any] = dict(
+        type=etype, message=message, status=status, method=method, path=path, body=body
+    )
+    if cls is TooManyRequests:
+        return TooManyRequests(retry_after=retry_after, **kwargs)
+    return cls(**kwargs)

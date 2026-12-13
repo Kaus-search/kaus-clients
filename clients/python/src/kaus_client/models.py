@@ -1,0 +1,347 @@
+"""Wire shapes for the Kaus native (``/v1``) API.
+
+These are ``TypedDict``s, not dataclasses, because they *are* the JSON the
+server sends: the Rust types are serde-serialised, so a dict with the right keys
+is already the wire format. Using TypedDicts keeps that honest -- there is no
+conversion layer to fall out of date -- while still typechecking.
+
+Builders at the bottom (``field``, ``counter``, ``incr``, ...) exist for the
+shapes that are tedious to spell by hand.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal, Mapping, Sequence, TypedDict, Union
+
+__all__ = [
+    "Value",
+    "FieldDef",
+    "CounterDef",
+    "IndexSchema",
+    "IndexStats",
+    "IndexInfo",
+    "Acknowledged",
+    "Query",
+    "SortKey",
+    "Collapse",
+    "Aggregation",
+    "SearchRequest",
+    "Hit",
+    "SearchResponse",
+    "CountResponse",
+    "Document",
+    "UpdateOp",
+    "CounterOp",
+    "WriteOp",
+    "WriteResponse",
+    "BulkItem",
+    "BulkResponse",
+    "GetDocResponse",
+    "MgetItem",
+    "MgetResponse",
+    "AnalyzeToken",
+    "AnalyzeResponse",
+    "ExplainResponse",
+    "NamedQuery",
+    "RoleResponse",
+    "ClusterHealth",
+    "Refresh",
+    "field",
+    "counter",
+    "incr",
+    "set_counter",
+    "set_field",
+]
+
+#: A field value. The server's ``Value`` is an untagged enum, so on the wire it
+#: is plain JSON. Dates are epoch milliseconds, serialised as a number.
+Value = Any
+
+#: ``{"type": "...", ...}``: a tagged union the server deserialises into its
+#: ``Query`` enum. Spelling it as a plain mapping keeps every variant reachable
+#: without a class per variant; the README lists them.
+Query = Mapping[str, Any]
+
+#: ``{"type": "terms"|"range"|"cardinality"|"value_count"|"stats"|"filter", ...}``
+Aggregation = Mapping[str, Any]
+
+#: ``{"id": ..., **fields}``. The id is lifted out of the object server-side, so
+#: a field named ``id`` *is* the document id.
+Document = Mapping[str, Any]
+
+#: ``{"kind": "set"|"set_if_absent"|"unset"|"incr"|"append_unique"|
+#: "remove_values"|"trim", ...}``
+UpdateOp = Mapping[str, Any]
+
+#: ``{"kind": "set"|"incr"|"add_to_set"|"remove_from_set"|"trim_set", ...}``
+CounterOp = Mapping[str, Any]
+
+#: One line of a ``_bulk`` body: ``{"op": "index"|"update"|"delete"|"counters"|
+#: "delete_by_query"|"doc_put"|"doc_delete", ...}``
+WriteOp = Mapping[str, Any]
+
+#: ``?refresh=`` on a write: ``False`` returns once the writer applied it,
+#: ``True`` commits now, ``"wait_for"`` waits for the next scheduled commit.
+Refresh = Union[bool, Literal["wait_for"]]
+
+
+class FieldDef(TypedDict, total=False):
+    name: str
+    type: Literal["text", "keyword", "i64", "u64", "f64", "bool", "date", "json"]
+    analyzer: str
+    search_as_you_type: bool
+    positions: bool
+    lowercase: bool
+    stored: bool
+    indexed: bool
+    #: Columnar fast field. Required to sort on, aggregate on, or read inside a
+    #: ranking expression. Defaults to False.
+    fast: bool
+    multi: bool
+
+
+class CounterDef(TypedDict, total=False):
+    name: str
+    type: Literal["i64", "f64", "i64_set"]
+    default: float
+
+
+class IndexSchema(TypedDict, total=False):
+    name: str
+    id_field: str
+    fields: Sequence[FieldDef]
+    counters: Sequence[CounterDef]
+    commit_interval_ms: int
+    shards: int
+    routing_field: str
+    shard_nodes: Sequence[Any]
+
+
+class IndexStats(TypedDict):
+    num_docs: int
+    num_doc_store_records: int
+    num_counter_records: int
+    last_offset: int
+    committed_offset: int
+
+
+class IndexInfo(TypedDict):
+    schema: IndexSchema
+    stats: IndexStats
+
+
+class Acknowledged(TypedDict):
+    acknowledged: bool
+    index: str
+    created: bool
+
+
+class SortKey(TypedDict, total=False):
+    #: Field name, ``_score``, or ``_expr`` with ``expr`` set.
+    field: str
+    desc: bool
+    expr: str
+    missing_last: bool
+
+
+class Collapse(TypedDict, total=False):
+    field: str
+    inner_hits: int
+
+
+# Functional syntax, because `from` is a keyword and the server's field is
+# spelled `from`. A dict literal `{"from": 20, "size": 10}` is the request.
+SearchRequest = TypedDict(
+    "SearchRequest",
+    {
+        "index": str,
+        "query": Query,
+        "from": int,
+        "size": int,
+        "sort": Sequence[SortKey],
+        "collapse": Collapse,
+        "aggs": Mapping[str, Aggregation],
+        "source": Sequence[str],
+        "params": Mapping[str, Value],
+        "timeout_ms": int,
+        "track_total_hits": bool,
+        "routing": str,
+        "cursor": str,
+    },
+    total=False,
+)
+
+
+class Hit(TypedDict, total=False):
+    id: str
+    score: float
+    source: Mapping[str, Value]
+    sort_values: Sequence[Value]
+    inner_hits: Sequence["Hit"]
+
+
+class SearchResponse(TypedDict, total=False):
+    took_ms: int
+    total: int
+    timed_out: bool
+    hits: Sequence[Hit]
+    aggs: Mapping[str, Any]
+    cursor: str
+
+
+class CountResponse(TypedDict):
+    index: str
+    count: int
+
+
+class WriteResponse(TypedDict, total=False):
+    index: str
+    id: str
+    #: ``created``, ``updated`` or ``deleted``.
+    result: str
+    #: Position in the write log. What was made durable.
+    offset: int
+    version: int
+
+
+class BulkItem(TypedDict, total=False):
+    item: int
+    op: str
+    status: int
+    id: str
+    offset: int
+    version: int
+    error: Mapping[str, str]
+
+
+class BulkResponse(TypedDict):
+    took_ms: int
+    #: True when any item failed. The rest still applied.
+    errors: bool
+    items: Sequence[BulkItem]
+
+
+class GetDocResponse(TypedDict):
+    index: str
+    id: str
+    found: bool
+    version: int
+    source: Any
+
+
+class MgetItem(TypedDict, total=False):
+    id: str
+    found: bool
+    version: int
+    source: Any
+
+
+class MgetResponse(TypedDict):
+    docs: Sequence[MgetItem]
+
+
+class AnalyzeToken(TypedDict):
+    token: str
+    start_offset: int
+    end_offset: int
+    position: int
+
+
+class AnalyzeResponse(TypedDict):
+    analyzer: str
+    tokens: Sequence[AnalyzeToken]
+
+
+class ExplainResponse(TypedDict):
+    id: str
+    matched: bool
+    score: float
+    explanation: Any
+
+
+class NamedQuery(TypedDict, total=False):
+    name: str
+    index: str
+    description: str
+    defaults: Mapping[str, Value]
+    #: A ``SearchRequest`` as JSON, with ``{{param}}`` placeholders.
+    template: Mapping[str, Any]
+
+
+class RoleResponse(TypedDict, total=False):
+    role: Literal["leader", "follower"]
+    epoch_at: int
+    epoch_by: str
+
+
+class ClusterHealth(TypedDict, total=False):
+    cluster_name: str
+    status: Literal["green", "yellow", "red"]
+    timed_out: bool
+    number_of_nodes: int
+    number_of_data_nodes: int
+    active_primary_shards: int
+    active_shards: int
+    relocating_shards: int
+    initializing_shards: int
+    unassigned_shards: int
+    delayed_unassigned_shards: int
+    number_of_pending_tasks: int
+    number_of_in_flight_fetch: int
+    task_max_waiting_in_queue_millis: int
+    active_shards_percent_as_number: float
+
+
+# ---------------------------------------------------------------- builders ---
+
+
+def field(
+    name: str,
+    type: str,
+    *,
+    fast: bool = False,
+    stored: bool = True,
+    indexed: bool = True,
+    multi: bool = False,
+    **extra: Any,
+) -> FieldDef:
+    """A field definition.
+
+    ``extra`` carries the per-type options: ``analyzer``,
+    ``search_as_you_type`` and ``positions`` for text, ``lowercase`` for keyword.
+    """
+    out: dict[str, Any] = {
+        "name": name,
+        "type": type,
+        "stored": stored,
+        "indexed": indexed,
+    }
+    if fast:
+        out["fast"] = True
+    if multi:
+        out["multi"] = True
+    out.update(extra)
+    return out  # type: ignore[return-value]
+
+
+def counter(name: str, type: str = "i64", default: float | None = None) -> CounterDef:
+    """A counter definition. ``type`` is ``i64``, ``f64`` or ``i64_set``."""
+    out: dict[str, Any] = {"name": name, "type": type}
+    if default is not None:
+        out["default"] = default
+    return out  # type: ignore[return-value]
+
+
+def incr(name: str, by: float = 1) -> CounterOp:
+    """Bump a counter. The hot path."""
+    return {"kind": "incr", "name": name, "by": by}
+
+
+def set_counter(name: str, value: float) -> CounterOp:
+    """Set a counter outright."""
+    return {"kind": "set", "name": name, "value": value}
+
+
+def set_field(name: str, value: Value) -> UpdateOp:
+    """Set a document field."""
+    return {"kind": "set", "field": name, "value": value}

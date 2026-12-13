@@ -1,0 +1,137 @@
+name: Release
+
+# Each client releases independently, on its own tag. One tag publishes one
+# package: a repository-wide version would force a release of three clients
+# every time one of them changed.
+#
+#   typescript-v0.1.0   ->  npm       @kaus-search/client
+#   python-v0.1.0       ->  PyPI      kaus-client
+#   ruby-v0.1.0         ->  RubyGems  kaus-client
+#
+# Credentials come from repository secrets — NPM_TOKEN, PYPI_TOKEN,
+# RUBYGEMS_API_KEY — and never from a file in the tree.
+
+on:
+  push:
+    tags:
+      - "typescript-v*"
+      - "python-v*"
+      - "ruby-v*"
+
+permissions:
+  contents: read
+
+jobs:
+  # Refuse a tag whose version does not match the manifest it is releasing.
+  # Publishing 0.1.0 from a tag that says 0.2.0 is not recoverable: a version
+  # cannot be reused on any of these registries.
+  check:
+    name: Tag matches the manifest
+    runs-on: ubuntu-latest
+    outputs:
+      client: ${{ steps.parse.outputs.client }}
+      version: ${{ steps.parse.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: parse
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          client="${tag%%-v*}"
+          version="${tag#*-v}"
+          echo "client=$client" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+          case "$client" in
+            typescript)
+              declared=$(node -p "require('./clients/typescript/package.json').version")
+              ;;
+            python)
+              declared=$(grep -m1 '^version = ' clients/python/pyproject.toml | cut -d'"' -f2)
+              ;;
+            ruby)
+              declared=$(grep -m1 'VERSION = ' clients/ruby/lib/kaus/version.rb | cut -d'"' -f2)
+              ;;
+            *)
+              echo "unknown client in tag $tag" >&2
+              exit 1
+              ;;
+          esac
+
+          if [ "$declared" != "$version" ]; then
+            echo "tag says $version, $client manifest says $declared" >&2
+            exit 1
+          fi
+          echo "releasing $client $version"
+
+  typescript:
+    name: Publish to npm
+    needs: check
+    if: needs.check.outputs.client == 'typescript'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/typescript
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          registry-url: https://registry.npmjs.org
+      - run: npm install
+      - run: npm test
+      - run: npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  python:
+    name: Publish to PyPI
+    needs: check
+    if: needs.check.outputs.client == 'python'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build twine
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+      - run: python -m build
+      - name: Check the artifacts before uploading
+        run: twine check dist/*
+      - run: twine upload dist/*
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_TOKEN }}
+
+  ruby:
+    name: Publish to RubyGems
+    needs: check
+    if: needs.check.outputs.client == 'ruby'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/ruby
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.2"
+          bundler-cache: true
+          working-directory: clients/ruby
+      - run: bundle exec rake test
+      - name: Build and push
+        env:
+          RUBYGEMS_API_KEY: ${{ secrets.RUBYGEMS_API_KEY }}
+        run: |
+          gem build kaus-client.gemspec
+          mkdir -p "$HOME/.gem"
+          # Written here rather than passed on the command line, which would
+          # put the key in the process table.
+          printf -- "---\n:rubygems_api_key: %s\n" "$RUBYGEMS_API_KEY" > "$HOME/.gem/credentials"
+          chmod 600 "$HOME/.gem/credentials"
+          gem push "kaus-client-${{ needs.check.outputs.version }}.gem"
+          rm -f "$HOME/.gem/credentials"

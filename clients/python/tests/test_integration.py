@@ -1,0 +1,338 @@
+"""Integration tests against a real ``kausd``.
+
+Skipped unless one is reachable. Point ``KAUS_URL`` at it; the default is
+``http://127.0.0.1:8099``.
+
+    kausd --data-dir /tmp/kaus-sdk-data --addr 127.0.0.1:8099 \
+          --engine tantivy --no-cost-limits
+"""
+
+from __future__ import annotations
+
+import os
+import time
+
+import pytest
+
+from kaus_client import (
+    AsyncClient,
+    Client,
+    DocNotFound,
+    IndexNotFound,
+    KausAPIError,
+    counter,
+    field,
+    incr,
+)
+
+URL = os.environ.get("KAUS_URL", "http://127.0.0.1:8099")
+
+
+def _reachable() -> bool:
+    try:
+        with Client(URL, timeout=1.0, retry=__import__("kaus_client").RetryPolicy(retries=0)) as c:
+            c.health()
+        return True
+    except Exception:
+        return False
+
+
+pytestmark = pytest.mark.skipif(not _reachable(), reason=f"no kausd at {URL}")
+
+SCHEMA = {
+    "id_field": "id",
+    "commit_interval_ms": 200,
+    "fields": [
+        field("id", "keyword", fast=True),
+        field("title", "text", analyzer="standard", positions=True),
+        field("author_id", "keyword", fast=True),
+        field("created_at", "date", fast=True),
+        field("published", "bool", fast=True),
+    ],
+    "counters": [counter("likes", "i64", 0), counter("liked_by", "i64_set")],
+}
+
+
+@pytest.fixture(scope="module")
+def kaus():
+    name = f"py_sdk_{int(time.time() * 1000)}"
+    with Client(URL, max_connections=4) as client:
+        client.create_index(name, SCHEMA)
+        try:
+            yield client, name
+        finally:
+            client.delete_index(name)
+
+
+def test_create_is_a_noop_when_the_schema_is_identical(kaus):
+    client, index = kaus
+    again = client.create_index(index, SCHEMA)
+    assert again["created"] is False
+    assert index in client.list_indices()
+    assert client.index_exists(index)
+    assert not client.index_exists(index + "_nope")
+
+
+def test_index_and_search(kaus):
+    client, index = kaus
+    ack = client.index_document(
+        index,
+        {
+            "id": "p1",
+            "title": "Hello world",
+            "author_id": "a1",
+            "created_at": 1765000000000,
+            "published": True,
+        },
+        refresh=True,
+    )
+    assert ack["result"] == "created"
+    assert ack["version"] == 1
+
+    found = client.search(
+        index,
+        {"query": {"type": "match", "field": "title", "text": "hello"}, "source": ["title"]},
+    )
+    assert found["total"] == 1
+    assert found["hits"][0]["source"]["title"] == "Hello world"
+
+
+def test_a_counter_changes_the_ranking_without_a_reindex(kaus):
+    client, index = kaus
+    client.index_document(
+        index,
+        {
+            "id": "p2",
+            "title": "Hello again",
+            "author_id": "a2",
+            "created_at": 1765000500000,
+            "published": True,
+        },
+        refresh=True,
+    )
+    client.counters(index, "p2", [incr("likes", 100)])
+
+    # No refresh: counters are read live during scoring.
+    ranked = client.search(
+        index,
+        {
+            "query": {
+                "type": "script_score",
+                "query": {"type": "match", "field": "title", "text": "hello"},
+                "expr": 'score() * saturation(counter("likes"), 50.0)',
+                "mode": "replace",
+            }
+        },
+    )
+    assert ranked["hits"][0]["id"] == "p2"
+    assert ranked["hits"][0]["score"] > ranked["hits"][1]["score"]
+
+
+def test_counter_sets_and_params_reach_the_expression(kaus):
+    client, index = kaus
+    client.counters(index, "p1", [{"kind": "add_to_set", "name": "liked_by", "values": [7, 9]}])
+    out = client.search(
+        index,
+        {
+            "query": {
+                "type": "script_filter",
+                "query": {"type": "match_all"},
+                "expr": 'contains(counter("liked_by"), param("viewer"))',
+            },
+            "params": {"viewer": 7},
+        },
+    )
+    assert [h["id"] for h in out["hits"]] == ["p1"]
+
+
+def test_update_and_upsert(kaus):
+    client, index = kaus
+    out = client.update(
+        index,
+        "p3",
+        [{"kind": "set", "field": "title", "value": "Third"}],
+        upsert={
+            "id": "p3",
+            "title": "Third",
+            "author_id": "a1",
+            "created_at": 1765001000000,
+            "published": False,
+        },
+        refresh=True,
+    )
+    assert out["result"] == "created"
+    client.update(index, "p3", [{"kind": "set", "field": "published", "value": True}], refresh=True)
+    assert client.get_document(index, "p3")["source"]["published"] is True
+
+
+def test_bulk_reports_a_result_per_item(kaus):
+    client, index = kaus
+    out = client.bulk(
+        index,
+        [
+            {"op": "index", "doc": {"id": "b1", "title": "Bulk one", "author_id": "a3", "created_at": 1, "published": True}},
+            {"op": "index", "doc": {"id": "b2", "title": "Bulk two", "author_id": "a3", "created_at": 2, "published": True}},
+            {"op": "counters", "id": "b1", "ops": [incr("likes", 5)]},
+        ],
+        refresh=True,
+    )
+    assert out["errors"] is False
+    assert [i["item"] for i in out["items"]] == [0, 1, 2]
+
+
+def test_bulk_fails_one_item_without_failing_the_batch(kaus):
+    client, index = kaus
+    out = client.bulk(
+        index,
+        [
+            {"op": "index", "doc": {"id": "ok1", "title": "Fine", "author_id": "a4", "created_at": 3, "published": True}},
+            {"op": "index", "doc": {"id": "bad", "title": "Wrong type", "author_id": "a4", "created_at": "not-a-date", "published": True}},
+        ],
+        refresh=True,
+    )
+    assert out["errors"] is True
+    assert out["items"][0].get("error") is None
+    assert out["items"][1]["error"]["type"]
+
+
+def test_count_mget_and_the_document_store(kaus):
+    client, index = kaus
+    assert client.count(index, {"type": "term", "field": "published", "value": True})["count"] >= 3
+
+    many = client.mget(index, ["p1", "missing"])
+    assert many["docs"][0]["found"] is True
+    assert many["docs"][1]["found"] is False
+
+    assert client.try_get_document(index, "missing") is None
+    with pytest.raises(DocNotFound):
+        client.get_document(index, "missing")
+
+
+def test_collapse_and_aggregations(kaus):
+    client, index = kaus
+    collapsed = client.search(
+        index,
+        {
+            "query": {"type": "match_all"},
+            "collapse": {"field": "author_id", "inner_hits": 2},
+            "size": 10,
+            "source": ["author_id"],
+        },
+    )
+    authors = [h["source"]["author_id"] for h in collapsed["hits"]]
+    assert len(set(authors)) == len(authors)
+
+    agg = client.search(
+        index,
+        {
+            "query": {"type": "match_all"},
+            "size": 0,
+            "aggs": {
+                "by_author": {"type": "terms", "field": "author_id", "size": 10},
+                "authors": {"type": "cardinality", "field": "author_id"},
+            },
+        },
+    )
+    assert "by_author" in agg["aggs"]
+    assert "authors" in agg["aggs"]
+
+
+def test_analyze_and_explain(kaus):
+    client, index = kaus
+    tokens = client.analyze(index, "Hello World", field="title")
+    assert [t["token"] for t in tokens["tokens"]] == ["hello", "world"]
+
+    why = client.explain(index, "p1", query={"type": "match", "field": "title", "text": "hello"})
+    assert why["matched"] is True
+
+
+def test_named_queries(kaus):
+    client, index = kaus
+    name = f"{index}_feed"
+    client.put_named_query(
+        name,
+        {
+            "index": index,
+            "description": "engagement ranking",
+            "defaults": {"boost": 1},
+            "template": {
+                "index": index,
+                "query": {
+                    "type": "script_score",
+                    "query": {"type": "match_all"},
+                    "expr": 'saturation(counter("likes"), 50.0) * param("boost")',
+                    "mode": "replace",
+                },
+                "size": 5,
+            },
+        },
+    )
+    assert any(q["name"] == name for q in client.list_named_queries())
+    assert client.run_named_query(name, {"boost": 2})["hits"]
+    assert client.delete_named_query(name)["deleted"] is True
+
+
+def test_scan_pages_with_a_cursor(kaus):
+    client, index = kaus
+    ids = [hit["id"] for hit in client.scan(index, {"query": {"type": "match_all"}}, page_size=2)]
+    assert len(ids) >= 5
+    assert len(set(ids)) == len(ids)
+
+
+def test_errors_carry_the_server_type(kaus):
+    client, index = kaus
+    with pytest.raises(IndexNotFound):
+        client.search(index + "_nope")
+
+    with pytest.raises(KausAPIError) as caught:
+        client.index_document(index, {"id": "p1"}, if_version=0)
+    assert caught.value.status == 409
+
+    with pytest.raises(KausAPIError) as caught:
+        client.search(
+            index,
+            {"query": {"type": "script_score", "query": {"type": "match_all"}, "expr": "nope("}},
+        )
+    assert caught.value.status == 400
+
+
+def test_operations(kaus):
+    client, _index = kaus
+    assert client.health()["status"] == "ok"
+    assert client.ready()["ready"] is True
+    assert client.cluster_health()["status"] == "green"
+    assert client.get_role()["role"] in ("leader", "follower")
+
+    level = client.get_logging()["level"]
+    client.set_logging("debug")
+    assert client.get_logging()["level"] == "debug"
+    client.set_logging(level)
+
+    assert "# HELP" in client.metrics() or "# TYPE" in client.metrics()
+
+
+def test_delete_and_snapshot(kaus):
+    client, index = kaus
+    assert client.delete_document(index, "b2", refresh=True)["result"] == "deleted"
+    assert client.try_get_document(index, "b2") is None
+    assert client.snapshot()["snapshot"]
+
+
+async def test_the_async_client_against_a_real_server(kaus):
+    _client, index = kaus
+    async with AsyncClient(URL) as client:
+        out = await client.search(index, {"query": {"type": "match_all"}, "size": 1})
+        assert out["total"] >= 1
+        assert (await client.health())["status"] == "ok"
+        got = [hit["id"] async for hit in client.scan(index, page_size=2)]
+        assert len(got) >= 1
+
+
+def test_the_escape_hatch_reaches_the_elasticsearch_surface(kaus):
+    client, index = kaus
+    es = client.raw("POST", f"/{index}/_search", json={"query": {"match_all": {}}}, idempotent=True)
+    assert es["hits"]["total"]["value"] >= 1
+
+    # `_cat` is plain text, so it needs raw_text rather than raw.
+    cat = client.raw_text("GET", "/_cat/health", idempotent=True)
+    assert "green" in cat or "yellow" in cat or "red" in cat

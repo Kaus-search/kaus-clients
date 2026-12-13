@@ -1,0 +1,40 @@
+AllCops:
+  TargetRubyVersion: 3.0
+  NewCops: enable
+  SuggestExtensions: false
+
+Metrics:
+  Enabled: false
+
+Style/StringLiterals:
+  EnforcedStyle: double_quotes
+
+Style/StringLiteralsInInterpolation:
+  EnforcedStyle: double_quotes
+
+Style/Documentation:
+  Enabled: true
+
+Naming/MethodParameterName:
+  AllowedNames: [id, by, to]
+
+# `method` and `path` read better than the alternatives on an error that is
+# about an HTTP request.
+Style/MethodCallWithArgsParentheses:
+  Enabled: false
+
+Layout/LineLength:
+  Max: 100
+
+# Minitest classes carry a lot of literal JSON.
+Metrics/BlockLength:
+  Enabled: false
+
+# `set_role` and `set_logging` name server routes (`PUT /v1/_cluster/role`,
+# `PUT /v1/_logging`), not attribute writers. `role=` exists as an alias.
+Naming/AccessorMethodName:
+  Enabled: false
+
+# Test names end in HTTP statuses: `..._on_503` reads better than `..._on_five_oh_three`.
+Naming/VariableNumber:
+  Exclude: ["test/**/*"]
