@@ -24,7 +24,16 @@ jobs:
     steps:
       - name: Work out the cache key
         id: key
-        run: echo "key=kausd-${{ runner.os }}-main" >> "$GITHUB_OUTPUT"
+        # The server's current commit, not the bare word "main". With a key
+        # that never changes the cache never misses, and the clients are
+        # tested forever against whichever kausd happened to be built first
+        # -- so a server change that breaks a client cannot turn this build
+        # red, which is the one thing this job exists to do.
+        run: |
+          set -euo pipefail
+          sha=$(git ls-remote https://github.com/Kaus-search/kausd.git refs/heads/main | cut -f1)
+          test -n "$sha"
+          echo "key=kausd-${{ runner.os }}-$sha" >> "$GITHUB_OUTPUT"
 
       - name: Restore a previous build
         id: cache
