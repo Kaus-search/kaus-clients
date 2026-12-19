@@ -554,5 +554,56 @@ test('vectors and the rest of the aggregations', { skip: up ? false : `no kausd 
     }
   });
 
+  await t.test('synonyms expand at index time', async () => {
+    // `analyzers` was missing from every client, so no client could
+    // declare a synonym group — and no query option substitutes, because
+    // the expansion happens when the document is indexed, not when it is
+    // searched.
+    const index = `ts_syn_${Date.now()}`;
+    await client.createIndex(index, {
+      id_field: 'id',
+      analyzers: [
+        { name: 'withsyn', base: 'english', synonyms: [['laptop', 'notebook', 'computer']] },
+      ],
+      fields: [
+        { name: 'id', type: 'keyword' },
+        { name: 'body', type: 'text', analyzer: 'withsyn' },
+        // The control: same words, the stock analyzer.
+        { name: 'plain', type: 'text' },
+      ],
+    });
+    try {
+      await client.bulk(
+        index,
+        [
+          { op: 'index', doc: { id: '1', body: 'a fast laptop', plain: 'a fast laptop' } },
+          { op: 'index', doc: { id: '2', body: 'a slow desktop', plain: 'a slow desktop' } },
+        ],
+        { refresh: true },
+      );
+
+      for (const needle of ['laptop', 'notebook', 'computer']) {
+        const res = await client.search(index, {
+          query: { type: 'match', field: 'body', text: needle },
+        });
+        assert.equal(res.hits.length, 1, `${needle} should reach the laptop`);
+        assert.equal(res.hits[0].id, '1');
+      }
+
+      // Without the analyzer the same word finds nothing, which is what
+      // makes the three hits above mean something.
+      const control = await client.search(index, {
+        query: { type: 'match', field: 'plain', text: 'notebook' },
+      });
+      assert.equal(control.hits.length, 0, 'the stock analyzer must not expand');
+
+      const info = await client.getIndex(index);
+      assert.equal(info.schema?.analyzers?.length, 1);
+      assert.equal(info.schema?.analyzers?.[0].name, 'withsyn');
+    } finally {
+      await client.deleteIndex(index);
+    }
+  });
+
   client.close();
 });

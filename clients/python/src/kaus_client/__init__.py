@@ -35,7 +35,7 @@ from .errors import (
     Unauthenticated,
     VersionConflict,
 )
-from .models import counter, field, incr, set_counter, set_field
+from .models import analyzer, counter, field, incr, set_counter, set_field
 
 __version__ = "0.1.0"
 
@@ -59,6 +59,7 @@ __all__ = [
     "ServerTimeout",
     "ServerError",
     "field",
+    "analyzer",
     "counter",
     "incr",
     "set_counter",

@@ -28,6 +28,8 @@ __all__ = [
     "Highlight",
     "HighlightField",
     "Rerank",
+    "AnalyzerDef",
+    "analyzer",
     "SearchRequest",
     "Hit",
     "SearchResponse",
@@ -137,11 +139,44 @@ class CounterDef(TypedDict, total=False):
     default: float
 
 
+class AnalyzerDef(TypedDict, total=False):
+    """A named analyzer that a text field calls for by name.
+
+    Synonyms are the reason to reach for one::
+
+        client.create_index("shop", {
+            "id_field": "id",
+            "analyzers": [analyzer("withsyn", base="english",
+                                   synonyms=[["laptop", "notebook", "computer"]])],
+            "fields": [field("id", "keyword"),
+                       field("body", "text", analyzer="withsyn")],
+        })
+
+    A search for ``notebook`` then finds a document that says ``laptop``.
+    No query option can do that: the expansion happens at index time, so
+    it is a property of the mapping rather than of the search.
+    """
+
+    name: str
+    #: What it is built from: ``standard``, ``english``, and so on.
+    base: str
+    #: Groups of interchangeable terms. Every term in a group matches every
+    #: other, and groups sharing a term are merged, so the order they are
+    #: written in cannot change what a query expands to. Single words only:
+    #: a term with a space is refused when the index is created.
+    synonyms: Sequence[Sequence[str]]
+
+
 class IndexSchema(TypedDict, total=False):
     name: str
     id_field: str
     fields: Sequence[FieldDef]
     counters: Sequence[CounterDef]
+    analyzers: Sequence[AnalyzerDef]
+    #: Names the field a streaming index is sliced by. A performance choice
+    #: with a sharp edge -- the server's own docs say the curves do not
+    #: cross -- so read ``docs/streaming.md`` before reaching for it.
+    streaming: str
     commit_interval_ms: int
     shards: int
     routing_field: str
@@ -404,6 +439,25 @@ def counter(name: str, type: str = "i64", default: float | None = None) -> Count
     out: dict[str, Any] = {"name": name, "type": type}
     if default is not None:
         out["default"] = default
+    return out  # type: ignore[return-value]
+
+
+def analyzer(
+    name: str,
+    base: str | None = None,
+    synonyms: Sequence[Sequence[str]] | None = None,
+) -> AnalyzerDef:
+    """A named analyzer, which a text field then calls for by name.
+
+    ``synonyms`` is a list of groups; every term in a group matches every
+    other. Single words only -- a term with a space in it is refused when
+    the index is created.
+    """
+    out: dict[str, Any] = {"name": name}
+    if base is not None:
+        out["base"] = base
+    if synonyms is not None:
+        out["synonyms"] = [list(g) for g in synonyms]
     return out  # type: ignore[return-value]
 
 

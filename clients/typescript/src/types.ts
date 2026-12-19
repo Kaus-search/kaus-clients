@@ -98,12 +98,53 @@ export interface CounterDef {
  */
 export type ShardNodes = string[] | string[][];
 
+/**
+ * A named analyzer that a text field calls for by name.
+ *
+ * Synonyms are the reason to reach for one:
+ *
+ * ```ts
+ * await client.createIndex('shop', {
+ *   id_field: 'id',
+ *   analyzers: [{ name: 'withsyn', base: 'english',
+ *                 synonyms: [['laptop', 'notebook', 'computer']] }],
+ *   fields: [
+ *     { name: 'id', type: 'keyword' },
+ *     { name: 'body', type: 'text', analyzer: 'withsyn' },
+ *   ],
+ * });
+ * ```
+ *
+ * A search for `notebook` then finds a document that says `laptop`. No
+ * query option can do that — the expansion happens at index time, so it
+ * is a property of the mapping, not of the search.
+ */
+export interface AnalyzerDef {
+  name: string;
+  /** What it is built from: `standard`, `english`, and so on. */
+  base?: string;
+  /**
+   * Groups of interchangeable terms. Every term in a group matches every
+   * other, and groups sharing a term are merged, so the order they are
+   * written in cannot change what a query expands to. Single words only:
+   * a term with a space is refused when the index is created.
+   */
+  synonyms?: string[][];
+}
+
 export interface IndexSchema {
   name?: string;
   /** Field holding the document id. Must be a keyword. Defaults to `id`. */
   id_field?: string;
   fields: FieldDef[];
   counters?: CounterDef[];
+  analyzers?: AnalyzerDef[];
+  /**
+   * Names the field a streaming index is sliced by. A performance choice
+   * with a sharp edge — the server's own docs say the curves do not cross
+   * — so read `docs/streaming.md` before reaching for it.
+   */
+  streaming?: string | null;
   /** Commit cadence. Readers see writes after the next commit. Default 1000. */
   commit_interval_ms?: number;
   /** Default 1. Part of the on-disk layout: changing it means reindexing. */

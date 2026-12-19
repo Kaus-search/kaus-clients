@@ -80,6 +80,24 @@ public final class IndexSchema implements Json.Writable {
         return this;
     }
 
+    /** Adds a named analyzer, which a text field can then call for by name. */
+    public IndexSchema analyzer(AnalyzerDef... analyzers) {
+        slot("analyzers").addAll(Arrays.asList(analyzers));
+        return this;
+    }
+
+    /**
+     * Names the field a streaming index is sliced by.
+     *
+     * A performance choice with a sharp edge: the server's own docs say the
+     * curves do not cross, so do not reach for it without reading
+     * {@code docs/streaming.md} first.
+     */
+    public IndexSchema streaming(String field) {
+        body.put("streaming", field);
+        return this;
+    }
+
     /** How often the index commits, in milliseconds. */
     public IndexSchema commitIntervalMs(int ms) {
         body.put("commit_interval_ms", ms);

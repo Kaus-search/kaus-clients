@@ -471,3 +471,61 @@ func TestHighlightRerankAndSourceExclude(t *testing.T) {
 		t.Errorf("it excluded too much: %v", trimmed.Hits[0].Source)
 	}
 }
+
+// Analyzers were missing from every client, so none could declare a
+// synonym group -- and no query option substitutes for one, because the
+// expansion happens when the document is indexed, not when it is searched.
+func TestSynonymsExpandAtIndexTime(t *testing.T) {
+	c := itClient(t)
+	ctx := context.Background()
+	index := uniqueIndex(t)
+
+	if _, err := c.CreateIndex(ctx, index, IndexSchema{
+		IDField: "id",
+		Analyzers: []AnalyzerDef{{
+			Name:     "withsyn",
+			Base:     "english",
+			Synonyms: [][]string{{"laptop", "notebook", "computer"}},
+		}},
+		Fields: []FieldDef{
+			{Name: "id", Type: "keyword"},
+			{Name: "body", Type: "text", Analyzer: "withsyn"},
+			// The control: same words, the stock analyzer.
+			{Name: "plain", Type: "text"},
+		},
+	}); err != nil {
+		t.Fatalf("CreateIndex: %v", err)
+	}
+	t.Cleanup(func() { _, _ = c.DeleteIndex(context.Background(), index) })
+
+	if _, err := c.Bulk(ctx, index, []BulkOp{
+		BulkIndex(map[string]any{"id": "1", "body": "a fast laptop", "plain": "a fast laptop"}),
+		BulkIndex(map[string]any{"id": "2", "body": "a slow desktop", "plain": "a slow desktop"}),
+	}, WithRefresh(RefreshTrue)); err != nil {
+		t.Fatalf("Bulk: %v", err)
+	}
+
+	for _, needle := range []string{"laptop", "notebook", "computer"} {
+		res, err := c.Search(ctx, index, SearchRequest{
+			Query: Query{"type": "match", "field": "body", "text": needle},
+		})
+		if err != nil {
+			t.Fatalf("search %q: %v", needle, err)
+		}
+		if len(res.Hits) != 1 || res.Hits[0].ID != "1" {
+			t.Errorf("%q should reach the laptop, got %d hits", needle, len(res.Hits))
+		}
+	}
+
+	// Without the analyzer the same word finds nothing, which is what
+	// makes the three hits above mean something.
+	control, err := c.Search(ctx, index, SearchRequest{
+		Query: Query{"type": "match", "field": "plain", "text": "notebook"},
+	})
+	if err != nil {
+		t.Fatalf("control search: %v", err)
+	}
+	if len(control.Hits) != 0 {
+		t.Errorf("the stock analyzer must not expand, got %d hits", len(control.Hits))
+	}
+}

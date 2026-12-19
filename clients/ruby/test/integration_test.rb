@@ -86,6 +86,49 @@ class IntegrationTest < Minitest::Test
     self.class.index
   end
 
+  def test_synonyms_expand_at_index_time
+    # Ruby takes schemas as plain hashes, so `analyzers` was always
+    # sendable -- but "sendable" is not "sent", and nothing proved the
+    # path worked until this. No query option substitutes for a synonym
+    # group: the expansion happens when the document is indexed.
+    name = "#{index}_syn"
+    kaus.create_index(name, {
+                        "id_field" => "id",
+                        "analyzers" => [{
+                          "name" => "withsyn", "base" => "english",
+                          "synonyms" => [%w[laptop notebook computer]]
+                        }],
+                        "fields" => [
+                          { "name" => "id", "type" => "keyword" },
+                          { "name" => "body", "type" => "text", "analyzer" => "withsyn" },
+                          # The control: same words, the stock analyzer.
+                          { "name" => "plain", "type" => "text" }
+                        ]
+                      })
+    begin
+      kaus.index_document(name, { "id" => "1", "body" => "a fast laptop",
+                                  "plain" => "a fast laptop" }, refresh: true)
+      kaus.index_document(name, { "id" => "2", "body" => "a slow desktop",
+                                  "plain" => "a slow desktop" }, refresh: true)
+
+      %w[laptop notebook computer].each do |needle|
+        res = kaus.search(name, query: { type: "match", field: "body", text: needle })
+        assert_equal 1, res["hits"].length, "#{needle} should reach the laptop"
+        assert_equal "1", res["hits"][0]["id"]
+      end
+
+      # Without the analyzer the same word finds nothing, which is what
+      # makes the three above mean something.
+      control = kaus.search(name, query: { type: "match", field: "plain", text: "notebook" })
+      assert_equal 0, control["hits"].length, "the stock analyzer must not expand"
+
+      got = kaus.get_index(name)
+      assert_equal ["withsyn"], got["schema"]["analyzers"].map { |a| a["name"] }
+    ensure
+      kaus.delete_index(name)
+    end
+  end
+
   def test_create_is_a_noop_when_the_schema_is_identical
     assert_equal false, kaus.create_index(index, SCHEMA)["created"]
     assert_includes kaus.list_indices, index

@@ -20,6 +20,7 @@ from kaus_client import (
     DocNotFound,
     IndexNotFound,
     KausAPIError,
+    analyzer,
     counter,
     field,
     incr,
@@ -502,5 +503,71 @@ def test_highlight_rerank_and_source_exclude():
             source = trimmed["hits"][0]["source"]
             assert "body" not in source, f"source_exclude was ignored: {source}"
             assert "rank" in source, f"it excluded too much: {source}"
+        finally:
+            client.delete_index(index)
+
+
+def test_synonyms_expand_at_index_time():
+    """``analyzers`` was missing from every client.
+
+    That meant no client could declare a synonym group, and no query
+    option substitutes for one: the expansion happens when the document
+    is indexed, not when it is searched.
+    """
+    if not _reachable():
+        pytest.skip(f"no kausd at {URL}")
+    index = f"py_syn_{int(time.time() * 1000)}"
+    with Client(URL) as client:
+        client.create_index(
+            index,
+            {
+                "id_field": "id",
+                "analyzers": [
+                    analyzer(
+                        "withsyn",
+                        base="english",
+                        synonyms=[["laptop", "notebook", "computer"]],
+                    )
+                ],
+                "fields": [
+                    field("id", "keyword"),
+                    field("body", "text", analyzer="withsyn"),
+                    # The control: same words, the stock analyzer.
+                    field("plain", "text"),
+                ],
+            },
+        )
+        try:
+            client.bulk(
+                index,
+                [
+                    {
+                        "op": "index",
+                        "doc": {"id": "1", "body": "a fast laptop", "plain": "a fast laptop"},
+                    },
+                    {
+                        "op": "index",
+                        "doc": {"id": "2", "body": "a slow desktop", "plain": "a slow desktop"},
+                    },
+                ],
+                refresh=True,
+            )
+
+            for needle in ("laptop", "notebook", "computer"):
+                res = client.search(
+                    index, {"query": {"type": "match", "field": "body", "text": needle}}
+                )
+                assert len(res["hits"]) == 1, f"{needle} should reach the laptop"
+                assert res["hits"][0]["id"] == "1"
+
+            # Without the analyzer the same word finds nothing, which is
+            # what makes the three hits above mean something.
+            control = client.search(
+                index, {"query": {"type": "match", "field": "plain", "text": "notebook"}}
+            )
+            assert len(control["hits"]) == 0, "the stock analyzer must not expand"
+
+            info = client.get_index(index)
+            assert [a["name"] for a in info["schema"]["analyzers"]] == ["withsyn"]
         finally:
             client.delete_index(index)

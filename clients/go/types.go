@@ -69,14 +69,19 @@ type CounterDef struct {
 
 // IndexSchema describes an index.
 type IndexSchema struct {
-	Name             string       `json:"name,omitempty"`
-	IDField          string       `json:"id_field,omitempty"`
-	Fields           []FieldDef   `json:"fields,omitempty"`
-	Counters         []CounterDef `json:"counters,omitempty"`
-	CommitIntervalMs int          `json:"commit_interval_ms,omitempty"`
-	Shards           int          `json:"shards,omitempty"`
-	RoutingField     string       `json:"routing_field,omitempty"`
-	ShardNodes       []any        `json:"shard_nodes,omitempty"`
+	Name      string        `json:"name,omitempty"`
+	IDField   string        `json:"id_field,omitempty"`
+	Fields    []FieldDef    `json:"fields,omitempty"`
+	Counters  []CounterDef  `json:"counters,omitempty"`
+	Analyzers []AnalyzerDef `json:"analyzers,omitempty"`
+	// Streaming names the field a streaming index is sliced by. A
+	// performance choice with a sharp edge -- the server's own docs say the
+	// curves do not cross -- so read docs/streaming.md before using it.
+	Streaming        string `json:"streaming,omitempty"`
+	CommitIntervalMs int    `json:"commit_interval_ms,omitempty"`
+	Shards           int    `json:"shards,omitempty"`
+	RoutingField     string `json:"routing_field,omitempty"`
+	ShardNodes       []any  `json:"shard_nodes,omitempty"`
 }
 
 // IndexStats is what the server reports about an index's contents.
@@ -165,6 +170,30 @@ type Highlight struct {
 	Fields  map[string]HighlightField `json:"fields"`
 	PreTag  string                    `json:"pre_tag,omitempty"`
 	PostTag string                    `json:"post_tag,omitempty"`
+}
+
+// AnalyzerDef is a named analyzer that a text field calls for by name.
+//
+// Synonyms are the reason to reach for one. With
+//
+//	Analyzers: []AnalyzerDef{{
+//	    Name: "withsyn", Base: "english",
+//	    Synonyms: [][]string{{"laptop", "notebook", "computer"}},
+//	}},
+//	Fields: []FieldDef{{Name: "body", Type: "text", Analyzer: "withsyn"}},
+//
+// a search for "notebook" finds a document that says "laptop". No query
+// option can do that: the expansion happens when the document is indexed.
+type AnalyzerDef struct {
+	Name string `json:"name"`
+	// The analyzer it is built from: "standard", "english", and so on.
+	// Empty takes the server's default.
+	Base string `json:"base,omitempty"`
+	// Groups of interchangeable terms. Every term in a group matches every
+	// other, and groups sharing a term are merged, so the order they are
+	// written in cannot change what a query expands to. Single words only:
+	// a term with a space is refused when the index is created.
+	Synonyms [][]string `json:"synonyms,omitempty"`
 }
 
 // SearchRequest is a search body.

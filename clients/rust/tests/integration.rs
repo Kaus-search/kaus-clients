@@ -811,3 +811,79 @@ live!(
         c.delete_index(idx).await.expect("drop index");
     }
 );
+
+live!(synonyms_expand_at_index_time, |c: Client| async move {
+    // `analyzers` was missing from every client, which meant no client
+    // could declare a synonym group -- and synonyms are not something a
+    // query option can stand in for, because the expansion happens when
+    // the document is indexed.
+    let idx = "rs_syn";
+    let _ = c.delete_index(idx).await;
+    c.create_index(
+        idx,
+        IndexSchema::new(
+            idx,
+            "id",
+            vec![
+                Field::new("id", "keyword"),
+                Field::new("body", "text").analyzer("withsyn"),
+                // The control: same words, the stock analyzer.
+                Field::new("plain", "text"),
+            ],
+        )
+        .analyzer(
+            AnalyzerDef::new("withsyn")
+                .base("english")
+                .synonyms(["laptop", "notebook", "computer"]),
+        ),
+    )
+    .await
+    .expect("create index");
+
+    c.bulk_with(
+        idx,
+        vec![
+            BulkOp::index(json!({"id": "1", "body": "a fast laptop", "plain": "a fast laptop"})),
+            BulkOp::index(json!({"id": "2", "body": "a slow desktop", "plain": "a slow desktop"})),
+        ],
+        &WriteOptions::refresh(),
+    )
+    .await
+    .expect("bulk");
+
+    for needle in ["laptop", "notebook", "computer"] {
+        let r = c
+            .search(idx, SearchRequest::new(Query::match_("body", needle)))
+            .await
+            .unwrap_or_else(|e| panic!("search {needle}: {e}"));
+        assert_eq!(
+            r.hits.len(),
+            1,
+            "`{needle}` should reach the laptop through the synonym group"
+        );
+        assert_eq!(r.hits[0].id, "1");
+    }
+
+    // Without the analyzer the same word finds nothing, which is what
+    // makes the three hits above mean something.
+    let control = c
+        .search(idx, SearchRequest::new(Query::match_("plain", "notebook")))
+        .await
+        .expect("control search");
+    assert_eq!(
+        control.hits.len(),
+        0,
+        "the stock analyzer must not expand `notebook`"
+    );
+
+    // The schema comes back with the analyzer on it.
+    let got = c.get_index(idx).await.expect("get index");
+    let schema = got.schema.clone().unwrap_or(json!({}));
+    let analyzers = schema["analyzers"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no analyzers in {schema}"));
+    assert_eq!(analyzers.len(), 1);
+    assert_eq!(analyzers[0]["name"], "withsyn");
+
+    c.delete_index(idx).await.expect("drop index");
+});

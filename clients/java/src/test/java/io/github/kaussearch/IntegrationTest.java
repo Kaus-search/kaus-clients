@@ -423,6 +423,41 @@ class IntegrationTest {
         assertEquals("ok", Json.asMap(v).get("status"));
     }
 
+    @Test
+    void synonymsExpandAtIndexTime() {
+        // Analyzers were missing from every client, so none could declare
+        // a synonym group -- and no query option substitutes for one,
+        // because the expansion happens when the document is indexed.
+        String ix = index(IndexSchema.of()
+                .idField("id")
+                .analyzer(AnalyzerDef.of("withsyn")
+                        .base("english")
+                        .synonyms("laptop", "notebook", "computer"))
+                .field(FieldDef.keyword("id"))
+                .field(FieldDef.text("body", "withsyn"))
+                // The control: same words, the stock analyzer.
+                .field(FieldDef.text("plain")));
+
+        kaus.bulk(ix, List.of(
+                        BulkOp.index(Map.of("id", "1",
+                                "body", "a fast laptop", "plain", "a fast laptop")),
+                        BulkOp.index(Map.of("id", "2",
+                                "body", "a slow desktop", "plain", "a slow desktop"))),
+                WriteOptions.refresh(Refresh.TRUE));
+
+        for (String needle : List.of("laptop", "notebook", "computer")) {
+            SearchResponse r = kaus.search(ix,
+                    SearchRequest.of().query(Query.match("body", needle)));
+            assertEquals(List.of("1"), ids(r), needle + " should reach the laptop");
+        }
+
+        // Without the analyzer the same word finds nothing, which is what
+        // makes the three above mean something.
+        SearchResponse control = kaus.search(ix,
+                SearchRequest.of().query(Query.match("plain", "notebook")));
+        assertEquals(List.of(), ids(control), "the stock analyzer must not expand");
+    }
+
     private static List<String> ids(SearchResponse r) {
         List<String> out = new ArrayList<>();
         for (Hit h : r.hits()) out.add(h.id());

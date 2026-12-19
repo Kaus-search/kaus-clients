@@ -159,6 +159,69 @@ impl CounterDef {
     }
 }
 
+/// A named analyzer that a text field calls for by name.
+///
+/// Synonyms are the reason to reach for one:
+///
+/// ```no_run
+/// # use kaus_client::{AnalyzerDef, Field, IndexSchema};
+/// let schema = IndexSchema::new(
+///     "shop",
+///     "id",
+///     vec![
+///         Field::new("id", "keyword"),
+///         Field::new("body", "text").analyzer("withsyn"),
+///     ],
+/// )
+/// .analyzer(
+///     AnalyzerDef::new("withsyn")
+///         .base("english")
+///         .synonyms(["laptop", "notebook", "computer"]),
+/// );
+/// ```
+///
+/// A search for `notebook` then finds a document that says `laptop`. No
+/// query option can do that: the expansion happens at index time, so it
+/// is a property of the mapping rather than of the search.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnalyzerDef {
+    pub name: String,
+    /// What it is built from: `standard`, `english`, and so on. The server
+    /// picks a default when this is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    /// Groups of interchangeable terms. Every term in a group matches
+    /// every other, and groups sharing a term are merged, so the order
+    /// they are written in cannot change what a query expands to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub synonyms: Vec<Vec<String>>,
+}
+
+impl AnalyzerDef {
+    pub fn new(name: impl Into<String>) -> AnalyzerDef {
+        AnalyzerDef {
+            name: name.into(),
+            base: None,
+            synonyms: Vec::new(),
+        }
+    }
+    pub fn base(mut self, base: impl Into<String>) -> AnalyzerDef {
+        self.base = Some(base.into());
+        self
+    }
+    /// Add one group of interchangeable terms. Single words only: a term
+    /// with a space in it is refused when the index is created.
+    pub fn synonyms<I, S>(mut self, group: I) -> AnalyzerDef
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.synonyms
+            .push(group.into_iter().map(Into::into).collect());
+        self
+    }
+}
+
 /// An index schema.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexSchema {
@@ -170,6 +233,17 @@ pub struct IndexSchema {
     /// 400, so anything you intend to increment belongs here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub counters: Vec<CounterDef>,
+    /// Named analyzers a text field can then call for by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub analyzers: Vec<AnalyzerDef>,
+    /// Names the field a streaming index is sliced by. A performance
+    /// choice with a sharp edge -- the server's own docs say the curves do
+    /// not cross -- so read `docs/streaming.md` before reaching for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streaming: Option<String>,
+    /// Which field decides a document's shard. Defaults to the id field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing_field: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shards: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -185,6 +259,24 @@ impl IndexSchema {
         self
     }
 
+    /// Declare a named analyzer, which a text field then calls for by name.
+    pub fn analyzer(mut self, a: AnalyzerDef) -> IndexSchema {
+        self.analyzers.push(a);
+        self
+    }
+
+    /// Slice this index by a field. Read `docs/streaming.md` first.
+    pub fn streaming(mut self, field: impl Into<String>) -> IndexSchema {
+        self.streaming = Some(field.into());
+        self
+    }
+
+    /// Route documents to shards by this field rather than by the id.
+    pub fn routing_field(mut self, field: impl Into<String>) -> IndexSchema {
+        self.routing_field = Some(field.into());
+        self
+    }
+
     pub fn new(
         name: impl Into<String>,
         id_field: impl Into<String>,
@@ -195,6 +287,9 @@ impl IndexSchema {
             id_field: id_field.into(),
             fields,
             counters: Vec::new(),
+            analyzers: Vec::new(),
+            streaming: None,
+            routing_field: None,
             shards: None,
             commit_interval_ms: None,
             extra: BTreeMap::new(),

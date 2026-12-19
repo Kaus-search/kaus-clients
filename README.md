@@ -214,6 +214,15 @@ all six now, each with a test that asserts the rerank actually reordered
 the hits, since a rerank that silently did nothing looks exactly like a
 rerank that worked.
 
+The same question put to the index schema found `analyzers` missing from
+all six, and with it synonyms — the one thing in this engine that no
+query option can stand in for, because the expansion happens when the
+document is indexed rather than when it is searched. Nobody using any
+client could declare that `notebook` and `laptop` mean the same thing.
+That is now in all six too, with a test in each that searches for all
+three words of a synonym group and checks a plain field alongside, so a
+group that quietly did nothing would fail.
+
 The matching rule: **a method with no integration test is a method that does
 not work.** Not "might not" — the ones listed above did not, for their whole
 existence, in a repository whose unit suites were green throughout.
