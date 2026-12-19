@@ -306,6 +306,59 @@ jobs:
         env:
           KAUS_URL: http://127.0.0.1:9200
 
+  java:
+    name: Java ${{ matrix.java }}
+    needs: server
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The three live LTS releases. 17 is the floor the pom declares, so
+        # it is the one that has to keep working.
+        java: ["17", "21", "25"]
+    defaults:
+      run:
+        working-directory: clients/java
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - uses: actions/download-artifact@v4
+        with:
+          name: kausd
+          path: /tmp/kausd-bin
+      - name: Start kausd
+        run: |
+          chmod +x /tmp/kausd-bin/kausd
+          /tmp/kausd-bin/kausd --data-dir /tmp/kaus-java --addr 127.0.0.1:9200 \
+            --engine tantivy --no-cost-limits &
+          for _ in $(seq 1 50); do
+            curl -sf http://127.0.0.1:9200/healthz >/dev/null && exit 0
+            sleep 0.2
+          done
+          echo "kausd did not come up" >&2
+          exit 1
+      - name: The README example and examples/Roundtrip.java still agree
+        # The example in the README is the one people copy, so it is the one
+        # that has to run. This re-extracts it; a difference means the two
+        # have drifted.
+        run: |
+          python3 examples/extract.py
+          git diff --exit-code examples/Roundtrip.java
+      # verify, not test: it also runs javadoc with doclint, and a javadoc
+      # that does not build is a release that does not publish.
+      - name: Build, unit tests, integration tests, javadoc
+        run: mvn -B -ntp verify
+        env:
+          KAUS_URL: http://127.0.0.1:9200
+      - name: The README example actually runs
+        # Single-file source launch, so this is the file as a reader would
+        # copy it rather than something the build rewrote.
+        run: java -cp target/classes examples/Roundtrip.java
+
   secrets:
     name: No credentials in the tree
     runs-on: ubuntu-latest

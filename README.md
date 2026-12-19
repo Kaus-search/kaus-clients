@@ -11,6 +11,8 @@ than three.
 | Python | [`clients/python`](clients/python) | `kaus-client` | PyPI |
 | Ruby | [`clients/ruby`](clients/ruby) | `kaus-client` | RubyGems |
 | Go | [`clients/go`](clients/go) | `github.com/Kaus-search/kaus-clients/clients/go` | pkg.go.dev |
+| Rust | [`clients/rust`](clients/rust) | `kaus-client` | crates.io |
+| Java | [`clients/java`](clients/java) | `io.github.kaus-search:kaus-client` | Maven Central |
 
 Each client has its own README with install instructions, a worked example and a
 complete API reference. Read that one; this page is about what they have in
@@ -18,7 +20,7 @@ common.
 
 ## What they cover
 
-All four wrap the whole native `/v1` surface:
+All six wrap the whole native `/v1` surface:
 
 ```
 GET    /v1/indices                        list indices
@@ -80,14 +82,15 @@ client already, which is the point of it existing.
 client that opens a TCP connection per search spends longer in the handshake
 than Kaus spends searching — a counter bump is 0.06 ms on the server's own
 benchmark, which is less than a loopback connect. Pool size is configurable in
-all four.
+all of them.
 
 **Typed errors.** The server answers every failure with
 `{"error": {"type": "...", "message": "..."}}` and a status from its own
 error-to-status table. Each client turns that into an exception class carrying
 the server's `type`, the status, and the method and path that failed. Catch the
 class; the `type` is the stable discriminant, not the status, because
-`bad_request`, `schema`, `expr` and `query` are all 400.
+`bad_request`, `schema`, `expr` and `query` are all 400. Go spells the same
+idea as sentinel errors and `errors.Is`, and Rust as one `Error` enum.
 
 **The same retry rule.** Retry reads and idempotent writes; never retry a write
 that may already have been applied. Kaus applies every write as an event on an
@@ -102,13 +105,16 @@ generics and promises. Python gets type hints, a sync client and an async one
 with the same methods. Ruby gets snake_case, `?` predicates, blocks and
 Enumerators. Go gets `errors.Is` sentinels rather than an exception
 hierarchy, functional options, `context.Context` on every call, and no
-dependencies outside the standard library. They are the same API, not the
-same code shape.
+dependencies outside the standard library. Rust gets `async`, a `Result`
+alias and a tagged `Query` enum. Java gets an exception hierarchy, chaining
+builders, immutable records, and — like Go — no dependencies at all, because
+a search client should not start an argument about which Jackson version
+wins. They are the same API, not the same code shape.
 
 ## The parts of Kaus worth reaching for
 
-These are the reasons to use Kaus rather than a generic search engine, so all
-three clients make them first-class.
+These are the reasons to use Kaus rather than a generic search engine, so every
+client makes them first-class.
 
 **Counters.** A counter is a column mutated in place: a like or a view costs no
 read, no merge, no reindex and no commit, and it is read live during scoring.
@@ -147,6 +153,9 @@ Each client is self-contained and has its own toolchain:
 cd clients/typescript && npm install && npm test
 cd clients/python     && pip install -e ".[dev]" && pytest
 cd clients/ruby       && bundle install && bundle exec rake test
+cd clients/go         && go test ./...
+cd clients/rust       && cargo test
+cd clients/java       && mvn -B verify
 ```
 
 Unit tests mock the HTTP layer. Every client also has an integration suite that
@@ -159,16 +168,26 @@ cargo build --release -p kaus-server
   --engine tantivy --no-cost-limits
 
 # then, in this repo
-KAUS_URL=http://127.0.0.1:8099 npm test     # and pytest, and rake test
+KAUS_URL=http://127.0.0.1:8099 npm test     # and pytest, rake test,
+                                            # go test -tags integration,
+                                            # cargo test, mvn verify
 ```
+
+Every client's integration suite skips itself when no server answers, so one
+command works either way. That is also the trap: a suite that silently skipped
+is a suite that proved nothing. Each language's CI job starts a real `kausd`
+before running it, and the clients in this repository have between them shipped
+ten wire-format mistakes that passed their unit tests and failed on first
+contact with a live server.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Versioning
 
 Each client is versioned and released independently, by a tag of the form
-`typescript-v0.1.0`, `python-v0.1.0` or `ruby-v0.1.0`. A client's major version
-does not track the server's.
+`typescript-v0.1.0`, `python-v0.1.0`, `ruby-v0.1.0`, `go-v0.1.0`,
+`rust-v0.1.0` or `java-v0.1.0`. A client's major version does not track the
+server's.
 
 ## Licence
 

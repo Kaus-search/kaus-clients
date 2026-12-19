@@ -1,0 +1,431 @@
+package io.github.kaussearch;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+
+/**
+ * Against a real server. Skipped when none is reachable.
+ *
+ * <pre>
+ * kausd --data-dir /tmp/kaus-java --addr 127.0.0.1:9200 --engine tantivy --no-cost-limits
+ * KAUS_URL=http://127.0.0.1:9200 mvn test
+ * </pre>
+ *
+ * <p>Every assertion here exists because the client got it wrong first. The
+ * unit tests check that this client sends what it meant to send; only these
+ * check that what it meant was right.
+ */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class IntegrationTest {
+
+    private static final AtomicInteger SEQ = new AtomicInteger();
+
+    private KausClient kaus;
+    private final List<String> indices = new ArrayList<>();
+
+    static String url() {
+        String u = System.getenv("KAUS_URL");
+        return u == null || u.isBlank() ? "http://127.0.0.1:9200" : u.trim();
+    }
+
+    static boolean reachable() {
+        try {
+            HttpClient probe = HttpClient.newBuilder()
+                    .connectTimeout(Duration.ofMillis(800)).build();
+            HttpResponse<String> r = probe.send(
+                    HttpRequest.newBuilder(URI.create(url() + "/healthz"))
+                            .timeout(Duration.ofSeconds(2)).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            return r.statusCode() == 200;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    @BeforeAll
+    void connect() {
+        assumeTrue(reachable(), "no Kaus server at " + url());
+        kaus = KausClient.builder(url()).build();
+    }
+
+    @AfterAll
+    void disconnect() {
+        if (kaus == null) return;
+        for (String i : indices) {
+            try {
+                kaus.deleteIndex(i);
+            } catch (KausException ignored) {
+                // A test that failed before creating it leaves nothing to drop.
+            }
+        }
+        kaus.close();
+    }
+
+    /** A fresh index, dropped when the class finishes. */
+    private String index(IndexSchema schema) {
+        String name = "javatest_" + System.nanoTime() + "_" + SEQ.incrementAndGet();
+        kaus.createIndex(name, schema);
+        indices.add(name);
+        return name;
+    }
+
+    private static IndexSchema books() {
+        return IndexSchema.of()
+                .idField("id")
+                .field(FieldDef.keyword("id"))
+                .field(FieldDef.text("title"))
+                .field(FieldDef.i64("year").fast(true))
+                // A field that holds an array must say so. Without it the
+                // server answers 400: "field `tags` is not multi-valued but
+                // got an array".
+                .field(FieldDef.keyword("tags").multi(true).fast(true))
+                // Counters are declared, like fields. An incr on a name the
+                // schema does not list is a 400, not an implicit create.
+                .counter(CounterDef.i64("likes").defaultValue(0));
+    }
+
+    private static Map<String, Object> book(String id, String title, long year, List<String> tags) {
+        Map<String, Object> d = new LinkedHashMap<>();
+        d.put("id", id);
+        d.put("title", title);
+        d.put("year", year);
+        d.put("tags", tags);
+        return d;
+    }
+
+    @Test
+    void aDocumentRoundTrips() {
+        String ix = index(books());
+        WriteResponse w = kaus.index(ix, book("1", "The Hobbit", 1937, List.of("fantasy")),
+                WriteOptions.refresh(Refresh.TRUE));
+        assertEquals("created", w.result());
+        assertEquals(1L, w.version());
+
+        GetResponse g = kaus.get(ix, "1");
+        assertTrue(g.found());
+        // The stored document arrives as "source", not "doc".
+        assertNotNull(g.sourceAsMap());
+        assertEquals("The Hobbit", g.sourceAsMap().get("title"));
+    }
+
+    @Test
+    void aQueryIsATaggedUnion() {
+        String ix = index(books());
+        kaus.index(ix, book("1", "The Hobbit", 1937, List.of("fantasy")),
+                WriteOptions.refresh(Refresh.TRUE));
+
+        SearchResponse r = kaus.search(ix, Query.match("title", "hobbit"));
+        assertEquals(1L, r.total());
+        assertEquals("1", r.first().id());
+        // And in a hit, too: "source", not "doc" and not "_source".
+        assertEquals("The Hobbit", r.first().source().get("title"));
+    }
+
+    @Test
+    void theElasticsearchQueryShapeIsRefused() {
+        String ix = index(books());
+        // {"match": {"title": "hobbit"}} is not a Kaus query. The server
+        // names the missing key rather than returning nothing, which is the
+        // only reason this was ever found.
+        BadRequestException e = assertThrows(BadRequestException.class, () ->
+                kaus.search(ix, SearchRequest.of()
+                        .query(Query.raw(Map.of("match", Map.of("title", "hobbit"))))));
+        assertTrue(e.getMessage().toLowerCase().contains("type"), e.getMessage());
+    }
+
+    @Test
+    void aSortUsesDescNotOrder() {
+        String ix = index(books());
+        kaus.bulk(ix, List.of(
+                BulkOp.index(book("1", "a", 1937, List.of())),
+                BulkOp.index(book("2", "b", 1954, List.of())),
+                BulkOp.index(book("3", "c", 1949, List.of()))),
+                WriteOptions.refresh(Refresh.TRUE));
+
+        SearchResponse desc = kaus.search(ix, SearchRequest.of()
+                .sort(SortKey.byField("year", true)));
+        assertEquals(List.of("2", "3", "1"), ids(desc));
+
+        SearchResponse asc = kaus.search(ix, SearchRequest.of()
+                .sort(SortKey.byField("year", false)));
+        assertEquals(List.of("1", "3", "2"), ids(asc));
+
+        // The trap: the server notes keys it did not read and drops them, so
+        // the Elasticsearch spelling is a 200 with ascending results and no
+        // warning anywhere. This asserts that the client does not send it.
+        assertTrue(Json.encode(SortKey.byField("year", true)).contains("\"desc\":true"));
+        assertFalse(Json.encode(SortKey.byField("year", true)).contains("order"));
+    }
+
+    @Test
+    void anUpdateTakesOpsAndTheIdGoesInTheBody() {
+        String ix = index(books());
+        kaus.index(ix, book("1", "The Hobbit", 1937, List.of("fantasy")),
+                WriteOptions.refresh(Refresh.TRUE));
+
+        // Not a replacement document: a list of operations. And the id is in
+        // the body, not the path.
+        kaus.update(ix, "1", List.of(
+                UpdateOp.set("title", "There and Back Again"),
+                UpdateOp.appendUnique("tags", List.of("classic"))),
+                null, WriteOptions.refresh(Refresh.TRUE));
+
+        GetResponse g = kaus.get(ix, "1");
+        assertEquals("There and Back Again", g.sourceAsMap().get("title"));
+        assertEquals(List.of("fantasy", "classic"), g.sourceAsMap().get("tags"));
+        assertEquals(2L, g.version());
+    }
+
+    @Test
+    void anUpsertCreatesTheDocument() {
+        String ix = index(books());
+        kaus.update(ix, "9", List.of(UpdateOp.set("title", "ignored when it creates")),
+                book("9", "A New Book", 2001, List.of()),
+                WriteOptions.refresh(Refresh.TRUE));
+        assertTrue(kaus.get(ix, "9").found());
+    }
+
+    @Test
+    void countersAreTheHotPath() {
+        String ix = index(books());
+        kaus.index(ix, book("1", "The Hobbit", 1937, List.of()),
+                WriteOptions.refresh(Refresh.TRUE));
+
+        WriteResponse first = kaus.counters(ix, "1", List.of(CounterOp.incr("likes", 1)));
+        // "created" here is about the counter record, not the document: the
+        // document already existed, and this is the first counter on it.
+        assertEquals("created", first.result());
+
+        WriteResponse second = kaus.counters(ix, "1", List.of(CounterOp.incr("likes", 1)));
+        assertEquals("updated", second.result());
+    }
+
+    @Test
+    void anUndeclaredCounterIsRefused() {
+        String ix = index(books());
+        kaus.index(ix, book("1", "The Hobbit", 1937, List.of()),
+                WriteOptions.refresh(Refresh.TRUE));
+        assertThrows(KausException.class, () ->
+                kaus.counters(ix, "1", List.of(CounterOp.incr("not_in_the_schema", 1))));
+    }
+
+    @Test
+    void anArrayNeedsAMultiValuedField() {
+        String ix = index(IndexSchema.of()
+                .idField("id")
+                .field(FieldDef.keyword("id"))
+                // deliberately not multi
+                .field(FieldDef.keyword("tags")));
+        Map<String, Object> doc = new LinkedHashMap<>();
+        doc.put("id", "1");
+        doc.put("tags", List.of("a", "b"));
+        BadRequestException e = assertThrows(BadRequestException.class,
+                () -> kaus.index(ix, doc));
+        assertTrue(e.getMessage().contains("multi"), e.getMessage());
+    }
+
+    @Test
+    void bulkIsOneTaggedObjectPerLine() {
+        String ix = index(books());
+        BulkResponse r = kaus.bulk(ix, List.of(
+                BulkOp.index(book("1", "The Hobbit", 1937, List.of())),
+                BulkOp.index(book("2", "The Lord of the Rings", 1954, List.of())),
+                BulkOp.counters("1", List.of(CounterOp.incr("likes", 5))),
+                BulkOp.update("2", List.of(UpdateOp.set("title", "LOTR"))),
+                BulkOp.delete("1")),
+                WriteOptions.refresh(Refresh.TRUE));
+
+        assertFalse(r.errors(), r.failures().toString());
+        assertEquals(5, r.items().size());
+        // Success is a status, not the absence of an error key.
+        assertEquals(201, r.items().get(0).status());
+        assertFalse(kaus.get(ix, "1").found());
+        assertEquals("LOTR", kaus.get(ix, "2").sourceAsMap().get("title"));
+    }
+
+    @Test
+    void bulkAnswers200WithFailedLines() {
+        String ix = index(books());
+        Map<String, Object> bad = new LinkedHashMap<>();
+        bad.put("id", "2");
+        bad.put("year", "not a number");
+
+        BulkResponse r = kaus.bulk(ix, List.of(
+                BulkOp.index(book("1", "fine", 1937, List.of())),
+                BulkOp.index(bad)),
+                WriteOptions.refresh(Refresh.TRUE));
+
+        // Not an exception: the request succeeded, one of its lines did not.
+        assertTrue(r.errors());
+        assertEquals(1, r.failures().size());
+        assertEquals(1, r.failures().get(0).item());
+        // And the line that was fine still applied.
+        assertTrue(kaus.get(ix, "1").found());
+    }
+
+    @Test
+    void mgetKeepsTheOrderAndReportsTheMisses() {
+        String ix = index(books());
+        kaus.bulk(ix, List.of(
+                BulkOp.index(book("1", "a", 1937, List.of())),
+                BulkOp.index(book("3", "c", 1949, List.of()))),
+                WriteOptions.refresh(Refresh.TRUE));
+
+        MgetResponse r = kaus.mget(ix, List.of("1", "2", "3"));
+        assertEquals(3, r.docs().size());
+        assertTrue(r.docs().get(0).found());
+        assertFalse(r.docs().get(1).found());
+        assertTrue(r.docs().get(2).found());
+        assertEquals(2, r.found().size());
+    }
+
+    @Test
+    void aMissingDocumentIsFoundFalseNotAnException() {
+        String ix = index(books());
+        kaus.index(ix, book("1", "a", 1937, List.of()), WriteOptions.refresh(Refresh.TRUE));
+        kaus.delete(ix, "1", WriteOptions.refresh(Refresh.TRUE));
+
+        // The server answers this as a 404 on some engines and as a 200 with
+        // found:false on others. The client normalises both.
+        GetResponse g = kaus.get(ix, "1");
+        assertFalse(g.found());
+    }
+
+    @Test
+    void theErrorEnvelopeIsNested() {
+        IndexNotFoundException e = assertThrows(IndexNotFoundException.class,
+                () -> kaus.search("no_such_index_" + System.nanoTime(), Query.matchAll()));
+        // {"error": {"type": ..., "message": ...}}. Reading a top-level
+        // "type" and "reason" — the Elasticsearch shape — gives two empty
+        // strings and hides everything behind a bare "HTTP 404".
+        assertEquals("index_not_found", e.type());
+        assertEquals(404, e.status());
+        assertFalse(e.getMessage().isBlank());
+        assertTrue(e.retryable() == false);
+    }
+
+    @Test
+    void ifVersionIsCompareAndSet() {
+        String ix = index(books());
+        kaus.index(ix, book("1", "a", 1937, List.of()), WriteOptions.refresh(Refresh.TRUE));
+
+        assertThrows(VersionConflictException.class, () ->
+                kaus.index(ix, book("1", "b", 1937, List.of()),
+                        WriteOptions.ifVersion(99)));
+
+        kaus.index(ix, book("1", "b", 1937, List.of()),
+                WriteOptions.ifVersion(1).withRefresh(Refresh.TRUE));
+        assertEquals("b", kaus.get(ix, "1").sourceAsMap().get("title"));
+    }
+
+    @Test
+    void expressionRankingReadsLiveCounters() {
+        String ix = index(books());
+        kaus.bulk(ix, List.of(
+                BulkOp.index(book("1", "rust in action", 2021, List.of())),
+                BulkOp.index(book("2", "rust for rustaceans", 2021, List.of()))),
+                WriteOptions.refresh(Refresh.TRUE));
+        kaus.counters(ix, "2", List.of(CounterOp.incr("likes", 100)));
+
+        SearchResponse r = kaus.search(ix, SearchRequest.of(
+                Query.scriptScore(Query.match("title", "rust"),
+                        "score() * (1.0 + counter(\"likes\"))").mode("replace")));
+        // The counter was never committed and never reindexed, and it still
+        // decided the order.
+        assertEquals("2", r.first().id());
+    }
+
+    @Test
+    void aggregationsComeBackKeyedByName() {
+        String ix = index(books());
+        kaus.bulk(ix, List.of(
+                BulkOp.index(book("1", "a", 1937, List.of("fantasy"))),
+                BulkOp.index(book("2", "b", 1954, List.of("fantasy"))),
+                BulkOp.index(book("3", "c", 1949, List.of("dystopia")))),
+                WriteOptions.refresh(Refresh.TRUE));
+
+        SearchResponse r = kaus.search(ix, SearchRequest.of()
+                .size(0)
+                .agg("tags", Agg.terms("tags", 10))
+                .agg("years", Agg.stats("year")));
+        assertNotNull(r.aggs());
+        assertTrue(r.aggs().containsKey("tags"), r.aggs().toString());
+        assertTrue(r.aggs().containsKey("years"), r.aggs().toString());
+    }
+
+    @Test
+    void countAnalyzeAndExplainAnswer() {
+        String ix = index(books());
+        kaus.index(ix, book("1", "The Hobbit", 1937, List.of()),
+                WriteOptions.refresh(Refresh.TRUE));
+
+        assertEquals(1L, kaus.count(ix, Query.match("title", "hobbit")).count());
+
+        AnalyzeResponse a = kaus.analyze(ix, "The Hobbit", "title", null);
+        assertTrue(a.terms().contains("hobbit"), a.terms().toString());
+
+        ExplainResponse x = kaus.explain(ix, "1", Query.match("title", "hobbit"));
+        assertTrue(x.matched());
+        assertTrue(x.score() > 0);
+    }
+
+    @Test
+    void theIndexReportsItsStats() {
+        String ix = index(books());
+        kaus.index(ix, book("1", "a", 1937, List.of()), WriteOptions.refresh(Refresh.TRUE));
+        IndexInfo info = kaus.getIndex(ix);
+        assertEquals(1L, info.stats().numDocs());
+        // Names only: the list route answers {"indices": ["books", ...]},
+        // not a list of objects. Two of this repository's other clients
+        // declare it as a list of objects and cannot decode it.
+        assertTrue(kaus.listIndices().contains(ix), kaus.listIndices().toString());
+    }
+
+    @Test
+    void healthAndMetricsAnswer() {
+        assertTrue(kaus.healthz());
+        assertNotNull(kaus.readyz().get("ready"));
+        assertTrue(kaus.metrics().contains("#"));
+    }
+
+    @Test
+    void anIdWithASlashStillAddressesOneDocument() {
+        String ix = index(books());
+        kaus.index(ix, book("a/b", "slashed", 1937, List.of()),
+                WriteOptions.refresh(Refresh.TRUE));
+        assertTrue(kaus.get(ix, "a/b").found());
+        kaus.delete(ix, "a/b", WriteOptions.refresh(Refresh.TRUE));
+        assertFalse(kaus.get(ix, "a/b").found());
+    }
+
+    @Test
+    void rawReachesWhatIsNotWrapped() {
+        Object v = kaus.raw("GET", "/healthz", null, true);
+        assertEquals("ok", Json.asMap(v).get("status"));
+    }
+
+    private static List<String> ids(SearchResponse r) {
+        List<String> out = new ArrayList<>();
+        for (Hit h : r.hits()) out.add(h.id());
+        return out;
+    }
+}
