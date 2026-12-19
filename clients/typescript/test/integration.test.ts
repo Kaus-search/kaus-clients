@@ -487,5 +487,72 @@ test('vectors and the rest of the aggregations', { skip: up ? false : `no kausd 
     }
   });
 
+  await t.test('highlight, rerank and source_exclude', async () => {
+    // Three parts of the search body `SearchRequest` did not declare. An
+    // interface that lacks a property does not make it awkward to set —
+    // it makes it a type error — so all three were unreachable.
+    const index = `ts_hl_${Date.now()}`;
+    await client.createIndex(index, {
+      id_field: 'id',
+      fields: [
+        { name: 'id', type: 'keyword' },
+        // Highlighting reads term positions, which text fields keep by default.
+        { name: 'body', type: 'text' },
+        { name: 'rank', type: 'i64', fast: true },
+      ],
+      counters: [{ name: 'likes', type: 'i64' }],
+    });
+    try {
+      await client.bulk(
+        index,
+        [
+          {
+            op: 'index',
+            doc: { id: 'a', rank: 1, body: 'the quick brown fox jumps over the lazy dog' },
+          },
+          {
+            op: 'index',
+            doc: { id: 'b', rank: 2, body: 'a quick note about nothing in particular' },
+          },
+        ],
+        { refresh: true },
+      );
+      // The likes go to the document that loses on text, so a flipped
+      // order is the only possible explanation for the rerank.
+      await client.counters(index, 'a', [incr('likes', 100)], { refresh: true });
+
+      const query = { type: 'match', field: 'body', text: 'quick' } as const;
+
+      const lit = await client.search(index, {
+        query,
+        highlight: { fields: { body: {} }, pre_tag: '[', post_tag: ']' },
+      });
+      assert.equal(lit.hits.length, 2);
+      const snippets = lit.hits[0].highlight?.body ?? [];
+      assert.ok(
+        snippets.some((s) => s.includes('[quick]')),
+        `the chosen tags are missing from ${JSON.stringify(snippets)}`,
+      );
+
+      const plain = await client.search(index, { query });
+      assert.equal(plain.hits[0].id, 'b', 'fixture premise: the shorter document wins');
+
+      const reranked = await client.search(index, {
+        query,
+        rerank: { expr: 'counter("likes")', window: 10 },
+      });
+      assert.equal(reranked.hits[0].id, 'a', 'the rerank did not run');
+
+      const trimmed = await client.search(index, {
+        query: { type: 'match_all' },
+        source_exclude: ['body'],
+      });
+      assert.equal(trimmed.hits[0].source?.body, undefined, 'source_exclude was ignored');
+      assert.notEqual(trimmed.hits[0].source?.rank, undefined, 'it excluded too much');
+    } finally {
+      await client.deleteIndex(index);
+    }
+  });
+
   client.close();
 });

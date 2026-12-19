@@ -25,6 +25,9 @@ __all__ = [
     "SortKey",
     "Collapse",
     "Aggregation",
+    "Highlight",
+    "HighlightField",
+    "Rerank",
     "SearchRequest",
     "Hit",
     "SearchResponse",
@@ -177,6 +180,38 @@ class Collapse(TypedDict, total=False):
     inner_hits: int
 
 
+class HighlightField(TypedDict, total=False):
+    #: Characters per snippet. The server picks a default when absent.
+    fragment_size: int
+
+
+class Highlight(TypedDict, total=False):
+    """Ask for matched snippets, returned per hit under ``highlight``.
+
+    Highlighting reads the field's term positions, so a ``text`` field
+    declared ``positions: False`` cannot be highlighted.
+    """
+
+    fields: Mapping[str, HighlightField]
+    #: Defaults to ``<em>``.
+    pre_tag: str
+    #: Defaults to ``</em>``.
+    post_tag: str
+
+
+class Rerank(TypedDict, total=False):
+    """A second scoring pass over the top ``window`` hits of the first.
+
+    The window is the point: the expression may be expensive -- it can read
+    counters, which the first pass does not -- so it runs over a bounded
+    prefix rather than every match. A window smaller than ``size`` leaves
+    the tail unranked without saying so, so keep it at least as large.
+    """
+
+    expr: str
+    window: int
+
+
 # Functional syntax, because `from` is a keyword and the server's field is
 # spelled `from`. A dict literal `{"from": 20, "size": 10}` is the request.
 SearchRequest = TypedDict(
@@ -190,7 +225,12 @@ SearchRequest = TypedDict(
         "collapse": Collapse,
         "aggs": Mapping[str, Aggregation],
         "source": Sequence[str],
+        # Applied after ``source``, as in Elasticsearch, so a field named in
+        # both is left out.
+        "source_exclude": Sequence[str],
         "params": Mapping[str, Value],
+        "rerank": Rerank,
+        "highlight": Highlight,
         "timeout_ms": int,
         "track_total_hits": bool,
         "routing": str,
@@ -206,6 +246,8 @@ class Hit(TypedDict, total=False):
     source: Mapping[str, Value]
     sort_values: Sequence[Value]
     inner_hits: Sequence["Hit"]
+    #: Matched snippets per field, when the request asked for them.
+    highlight: Mapping[str, Sequence[str]]
 
 
 class SearchResponse(TypedDict, total=False):

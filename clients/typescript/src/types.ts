@@ -337,6 +337,38 @@ export type Aggregation =
    */
   | { type: 'top_hits'; size?: number };
 
+export interface HighlightField {
+  /** Characters per snippet. The server picks a default when absent. */
+  fragment_size?: number;
+}
+
+/**
+ * Ask for matched snippets, returned per hit in `Hit.highlight`.
+ *
+ * Highlighting reads the field's term positions, so a `text` field declared
+ * `positions: false` cannot be highlighted.
+ */
+export interface Highlight {
+  fields: Record<string, HighlightField>;
+  /** Defaults to `<em>`. */
+  pre_tag?: string;
+  /** Defaults to `</em>`. */
+  post_tag?: string;
+}
+
+/**
+ * A second scoring pass over the top `window` hits of the first.
+ *
+ * The window is the point: the expression may be expensive — it can read
+ * counters, which the first pass does not — so it runs over a bounded
+ * prefix rather than every match. A window smaller than `size` leaves the
+ * tail unranked without saying so, so keep it at least as large.
+ */
+export interface Rerank {
+  expr: string;
+  window: number;
+}
+
 export interface SearchRequest {
   /** Filled in from the index argument; supplying a different one is an error. */
   index?: string;
@@ -349,6 +381,15 @@ export interface SearchRequest {
   aggs?: Record<string, Aggregation>;
   /** Fields to return. Empty returns the whole stored source. */
   source?: string[];
+  /**
+   * Fields to drop from the returned source. Applied after `source`, as in
+   * Elasticsearch, so a field named in both is left out.
+   */
+  source_exclude?: string[];
+  /** A second scoring pass over the top hits of the first. */
+  rerank?: Rerank;
+  /** Matched snippets, which arrive in each hit's `highlight`. */
+  highlight?: Highlight;
   /** Visible to ranking and filter expressions as `param("name")`. */
   params?: Record<string, Value>;
   timeout_ms?: number;
@@ -369,6 +410,8 @@ export interface Hit {
   source?: Record<string, Value>;
   sort_values?: Value[];
   inner_hits?: Hit[];
+  /** Matched snippets per field, when the request asked for them. */
+  highlight?: Record<string, string[]>;
 }
 
 export interface SearchResponse {

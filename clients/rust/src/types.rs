@@ -276,8 +276,134 @@ pub struct SearchRequest {
     pub track_total_hits: Option<bool>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub aggs: BTreeMap<String, Value>,
+    /// One hit per distinct value of a field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collapse: Option<Collapse>,
+    /// Fields to return. Empty returns the whole stored source.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source: Vec<String>,
+    /// Fields to drop from the returned source. Applied after `source`, as
+    /// in Elasticsearch, so a field named in both is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_exclude: Vec<String>,
+    /// Visible to ranking and filter expressions as `param("name")`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, Value>,
+    /// A second scoring pass over the top hits of the first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rerank: Option<Rerank>,
+    /// Matched snippets, which arrive in each [`Hit::highlight`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<Highlight>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    /// Assertion that the query cannot match documents on other shards.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routing: Option<String>,
+    /// Point-in-time cursor, for deep iteration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
     #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra: BTreeMap<String, Value>,
+}
+
+/// One hit per distinct value of a field.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Collapse {
+    pub field: String,
+    /// How many of the collapsed documents to return beside the
+    /// representative one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inner_hits: Option<usize>,
+}
+
+impl Collapse {
+    pub fn new(field: impl Into<String>) -> Collapse {
+        Collapse {
+            field: field.into(),
+            inner_hits: None,
+        }
+    }
+    pub fn inner_hits(mut self, n: usize) -> Collapse {
+        self.inner_hits = Some(n);
+        self
+    }
+}
+
+/// A second scoring pass over the top `window` hits of the first.
+///
+/// The window is the point: the expression may be expensive -- it can read
+/// counters, which the first pass does not -- so it runs over a bounded
+/// prefix rather than every match. A window smaller than `size` leaves the
+/// tail unranked without saying so, so keep it at least as large.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Rerank {
+    pub expr: String,
+    pub window: usize,
+}
+
+impl Rerank {
+    pub fn new(expr: impl Into<String>, window: usize) -> Rerank {
+        Rerank {
+            expr: expr.into(),
+            window,
+        }
+    }
+}
+
+/// Per-field highlighting options.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HighlightField {
+    /// Characters per snippet. The server picks a default when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fragment_size: Option<usize>,
+}
+
+/// Ask for matched snippets, returned per hit in [`Hit::highlight`].
+///
+/// Highlighting reads the field's term positions, so a `text` field
+/// declared without them cannot be highlighted.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Highlight {
+    pub fields: BTreeMap<String, HighlightField>,
+    /// Defaults to `<em>` server-side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_tag: Option<String>,
+    /// Defaults to `</em>` server-side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_tag: Option<String>,
+}
+
+impl Highlight {
+    /// Highlight these fields with the server's default fragment size.
+    pub fn fields<I, S>(names: I) -> Highlight
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Highlight {
+            fields: names
+                .into_iter()
+                .map(|n| (n.into(), HighlightField::default()))
+                .collect(),
+            pre_tag: None,
+            post_tag: None,
+        }
+    }
+    pub fn field(mut self, name: impl Into<String>, fragment_size: usize) -> Highlight {
+        self.fields.insert(
+            name.into(),
+            HighlightField {
+                fragment_size: Some(fragment_size),
+            },
+        );
+        self
+    }
+    pub fn tags(mut self, pre: impl Into<String>, post: impl Into<String>) -> Highlight {
+        self.pre_tag = Some(pre.into());
+        self.post_tag = Some(post.into());
+        self
+    }
 }
 
 impl SearchRequest {
@@ -307,6 +433,53 @@ impl SearchRequest {
         self.aggs.insert(name.into(), body);
         self
     }
+    pub fn collapse(mut self, c: Collapse) -> SearchRequest {
+        self.collapse = Some(c);
+        self
+    }
+    /// Return only these fields of the stored source.
+    pub fn source<I, S>(mut self, fields: I) -> SearchRequest
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.source = fields.into_iter().map(Into::into).collect();
+        self
+    }
+    /// Drop these fields from the returned source.
+    pub fn source_exclude<I, S>(mut self, fields: I) -> SearchRequest
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.source_exclude = fields.into_iter().map(Into::into).collect();
+        self
+    }
+    /// A value an expression can read as `param("name")`.
+    pub fn param(mut self, name: impl Into<String>, v: impl Into<Value>) -> SearchRequest {
+        self.params.insert(name.into(), v.into());
+        self
+    }
+    pub fn rerank(mut self, r: Rerank) -> SearchRequest {
+        self.rerank = Some(r);
+        self
+    }
+    pub fn highlight(mut self, h: Highlight) -> SearchRequest {
+        self.highlight = Some(h);
+        self
+    }
+    pub fn timeout_ms(mut self, ms: u64) -> SearchRequest {
+        self.timeout_ms = Some(ms);
+        self
+    }
+    pub fn routing(mut self, r: impl Into<String>) -> SearchRequest {
+        self.routing = Some(r.into());
+        self
+    }
+    pub fn cursor(mut self, c: impl Into<String>) -> SearchRequest {
+        self.cursor = Some(c.into());
+        self
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -322,6 +495,12 @@ pub struct Hit {
     /// The values this hit sorted on, when the request sorted.
     #[serde(default)]
     pub sort_values: Vec<Value>,
+    /// Matched snippets per field, when the request asked for them.
+    #[serde(default)]
+    pub highlight: BTreeMap<String, Vec<String>>,
+    /// The documents behind a collapsed hit, when `inner_hits` asked.
+    #[serde(default)]
+    pub inner_hits: Vec<Hit>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }

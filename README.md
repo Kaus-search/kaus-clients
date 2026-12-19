@@ -178,7 +178,8 @@ command works either way. That is also the trap: a suite that silently skipped
 is a suite that proved nothing. Each language's CI job starts a real `kausd`
 before running it, and the clients in this repository have between them shipped
 twenty wire-format mistakes that passed their unit tests and failed on first
-contact with a live server.
+contact with a live server, and had between them left three features of the
+search body unreachable from five clients out of six.
 
 Four of those came out of one audit, which took every variant of every tagged
 union in the server's source and checked each client for it. What that found
@@ -202,6 +203,16 @@ drops an unread key rather than refusing it, the request returned 200 and
 scored every hit 1.0 whatever constant you asked for. The client now has
 one test that sends all twenty-six query variants to a live server and
 checks the answers, which is the test that should have existed first.
+
+The last pass of the audit asked a different question — not *is this field
+spelled right* but *is this field here at all* — and found three parts of
+the search body that only the Java client had: `highlight`, `rerank` and
+`source_exclude`. Snippet highlighting and the second expression-scoring
+pass are two of the engine's headline features, and in a typed client an
+undeclared field is not awkward to set, it is a compile error. They are in
+all six now, each with a test that asserts the rerank actually reordered
+the hits, since a rerank that silently did nothing looks exactly like a
+rerank that worked.
 
 The matching rule: **a method with no integration test is a method that does
 not work.** Not "might not" — the ones listed above did not, for their whole

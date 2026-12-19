@@ -419,3 +419,88 @@ def test_a_field_can_be_indexed_without_being_stored():
             assert "id" in source, f"a stored field went missing: {source}"
         finally:
             client.delete_index(index)
+
+
+def test_highlight_rerank_and_source_exclude():
+    """Three parts of the search body the ``SearchRequest`` type omitted.
+
+    ``SearchRequest`` is a ``TypedDict``, so a key it does not declare is a
+    type error under mypy -- which this client's own CI runs. Snippet
+    highlighting and the second expression-scoring pass were both out of
+    reach for anyone type-checking their code.
+    """
+    if not _reachable():
+        pytest.skip(f"no kausd at {URL}")
+    index = f"py_hl_{int(time.time() * 1000)}"
+    with Client(URL) as client:
+        client.create_index(
+            index,
+            {
+                "id_field": "id",
+                "fields": [
+                    field("id", "keyword"),
+                    # Highlighting reads term positions, kept by default.
+                    field("body", "text"),
+                    field("rank", "i64", fast=True),
+                ],
+                "counters": [counter("likes", "i64")],
+            },
+        )
+        try:
+            client.bulk(
+                index,
+                [
+                    {
+                        "op": "index",
+                        "doc": {
+                            "id": "a",
+                            "rank": 1,
+                            "body": "the quick brown fox jumps over the lazy dog",
+                        },
+                    },
+                    {
+                        "op": "index",
+                        "doc": {
+                            "id": "b",
+                            "rank": 2,
+                            "body": "a quick note about nothing in particular",
+                        },
+                    },
+                ],
+                refresh=True,
+            )
+            # The likes go to the document that loses on text, so a flipped
+            # order is the only possible explanation for the rerank.
+            client.counters(index, "a", [incr("likes", 100)], refresh=True)
+
+            query = {"type": "match", "field": "body", "text": "quick"}
+
+            lit = client.search(
+                index,
+                {
+                    "query": query,
+                    "highlight": {"fields": {"body": {}}, "pre_tag": "[", "post_tag": "]"},
+                },
+            )
+            assert len(lit["hits"]) == 2
+            snippets = lit["hits"][0].get("highlight", {}).get("body", [])
+            assert any("[quick]" in s for s in snippets), snippets
+
+            plain = client.search(index, {"query": query})
+            assert plain["hits"][0]["id"] == "b", "fixture premise: the shorter doc wins"
+
+            reranked = client.search(
+                index,
+                {"query": query, "rerank": {"expr": 'counter("likes")', "window": 10}},
+            )
+            assert reranked["hits"][0]["id"] == "a", "the rerank did not run"
+
+            trimmed = client.search(
+                index,
+                {"query": {"type": "match_all"}, "source_exclude": ["body"]},
+            )
+            source = trimmed["hits"][0]["source"]
+            assert "body" not in source, f"source_exclude was ignored: {source}"
+            assert "rank" in source, f"it excluded too much: {source}"
+        finally:
+            client.delete_index(index)

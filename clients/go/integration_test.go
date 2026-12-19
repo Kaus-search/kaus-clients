@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -365,5 +366,108 @@ func TestAVectorFieldRoundTripsThroughKnn(t *testing.T) {
 	}
 	if res.Hits[0].ID != "near" {
 		t.Errorf("knn put %q first, want \"near\"", res.Hits[0].ID)
+	}
+}
+
+// Highlighting, reranking and source_exclude: three parts of the search
+// body SearchRequest did not declare. A struct field that does not exist
+// is not awkward to set, it cannot be set, so all three were unreachable.
+func TestHighlightRerankAndSourceExclude(t *testing.T) {
+	c := itClient(t)
+	ctx := context.Background()
+	index := uniqueIndex(t)
+
+	if _, err := c.CreateIndex(ctx, index, IndexSchema{
+		IDField: "id",
+		Fields: []FieldDef{
+			{Name: "id", Type: "keyword"},
+			// Highlighting reads term positions.
+			{Name: "body", Type: "text"}, // positions default to true
+			{Name: "rank", Type: "i64", Fast: true},
+		},
+		Counters: []CounterDef{{Name: "likes", Type: "i64"}},
+	}); err != nil {
+		t.Fatalf("CreateIndex: %v", err)
+	}
+	t.Cleanup(func() { _, _ = c.DeleteIndex(context.Background(), index) })
+
+	if _, err := c.Bulk(ctx, index, []BulkOp{
+		BulkIndex(map[string]any{
+			"id": "a", "rank": 1,
+			"body": "the quick brown fox jumps over the lazy dog",
+		}),
+		BulkIndex(map[string]any{
+			"id": "b", "rank": 2,
+			"body": "a quick note about nothing in particular",
+		}),
+	}, WithRefresh(RefreshTrue)); err != nil {
+		t.Fatalf("Bulk: %v", err)
+	}
+	// The likes go to the document that loses on text, so a flipped order
+	// is the only possible explanation for the rerank.
+	if _, err := c.Counters(ctx, index, "a",
+		[]CounterOp{Incr("likes", 100)}, WithRefresh(RefreshTrue)); err != nil {
+		t.Fatalf("Counters: %v", err)
+	}
+
+	q := Query{"type": "match", "field": "body", "text": "quick"}
+
+	res, err := c.Search(ctx, index, SearchRequest{
+		Query: q,
+		Highlight: &Highlight{
+			Fields:  map[string]HighlightField{"body": {}},
+			PreTag:  "[",
+			PostTag: "]",
+		},
+	})
+	if err != nil {
+		t.Fatalf("highlighted search: %v", err)
+	}
+	if len(res.Hits) != 2 {
+		t.Fatalf("got %d hits, want 2", len(res.Hits))
+	}
+	snippets := res.Hits[0].Highlight["body"]
+	found := false
+	for _, s := range snippets {
+		if strings.Contains(s, "[quick]") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the chosen tags are missing from %v", snippets)
+	}
+
+	plain, err := c.Search(ctx, index, SearchRequest{Query: q})
+	if err != nil {
+		t.Fatalf("plain search: %v", err)
+	}
+	if plain.Hits[0].ID != "b" {
+		t.Fatalf("fixture premise: the shorter document should win on text, got %q",
+			plain.Hits[0].ID)
+	}
+
+	reranked, err := c.Search(ctx, index, SearchRequest{
+		Query:  q,
+		Rerank: &Rerank{Expr: `counter("likes")`, Window: 10},
+	})
+	if err != nil {
+		t.Fatalf("reranked search: %v", err)
+	}
+	if reranked.Hits[0].ID != "a" {
+		t.Errorf("the rerank did not run: order is still %q", reranked.Hits[0].ID)
+	}
+
+	trimmed, err := c.Search(ctx, index, SearchRequest{
+		Query:         Query{"type": "match_all"},
+		SourceExclude: []string{"body"},
+	})
+	if err != nil {
+		t.Fatalf("source_exclude search: %v", err)
+	}
+	if _, ok := trimmed.Hits[0].Source["body"]; ok {
+		t.Errorf("source_exclude was ignored: %v", trimmed.Hits[0].Source)
+	}
+	if _, ok := trimmed.Hits[0].Source["rank"]; !ok {
+		t.Errorf("it excluded too much: %v", trimmed.Hits[0].Source)
 	}
 }

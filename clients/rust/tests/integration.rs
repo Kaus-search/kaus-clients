@@ -687,3 +687,127 @@ live!(
         c.delete_index(idx).await.expect("drop index");
     }
 );
+
+live!(
+    highlighting_and_reranking_are_reachable,
+    |c: Client| async move {
+        // Two headline features no client but Java could ask for.
+        // `SearchRequest` is a struct, so a field it does not declare is
+        // not awkward to set -- it cannot be set. Snippet highlighting and
+        // the second expression-scoring pass were both simply absent.
+        let idx = "rs_hl";
+        let _ = c.delete_index(idx).await;
+        c.create_index(
+            idx,
+            IndexSchema::new(
+                idx,
+                "id",
+                vec![
+                    Field::new("id", "keyword"),
+                    // Highlighting reads term positions.
+                    Field::new("body", "text").positions(true),
+                    Field::new("rank", "i64").fast(),
+                ],
+            )
+            .counter(CounterDef::new("likes", "i64")),
+        )
+        .await
+        .expect("create index");
+        c.bulk_with(
+            idx,
+            vec![
+                BulkOp::index(json!({
+                    "id": "a", "rank": 1,
+                    "body": "the quick brown fox jumps over the lazy dog"
+                })),
+                BulkOp::index(json!({
+                    "id": "b", "rank": 2,
+                    "body": "a quick note about nothing in particular"
+                })),
+            ],
+            &WriteOptions::refresh(),
+        )
+        .await
+        .expect("bulk");
+        // The likes go to the document that loses on text, so a flipped
+        // order is the only possible explanation for the rerank.
+        c.counters_with(
+            idx,
+            "a",
+            vec![CounterOp::incr("likes", 100.0)],
+            &WriteOptions::refresh(),
+        )
+        .await
+        .expect("counters");
+
+        // Highlighting, with the tags the request chose rather than the
+        // server's default `<em>`.
+        let res = c
+            .search(
+                idx,
+                SearchRequest::new(Query::match_("body", "quick"))
+                    .size(10)
+                    .highlight(Highlight::fields(["body"]).tags("[", "]")),
+            )
+            .await
+            .expect("highlighted search");
+        assert_eq!(res.hits.len(), 2);
+        let snippets = res.hits[0]
+            .highlight
+            .get("body")
+            .unwrap_or_else(|| panic!("no highlight on {:?}", res.hits[0]));
+        assert!(
+            snippets.iter().any(|s| s.contains("[quick]")),
+            "the chosen tags are missing from {snippets:?}"
+        );
+
+        // Reranking: `b` scores higher on the text -- it is the shorter
+        // document -- and `a` has the likes. The second pass reads the
+        // counter the first pass never sees, so the order flips, which is
+        // the only way to tell from outside that the rerank ran at all.
+        let plain = c
+            .search(
+                idx,
+                SearchRequest::new(Query::match_("body", "quick")).size(10),
+            )
+            .await
+            .expect("plain search");
+        assert_eq!(
+            plain.hits[0].id, "b",
+            "fixture premise: the shorter document wins on text"
+        );
+
+        let reranked = c
+            .search(
+                idx,
+                SearchRequest::new(Query::match_("body", "quick"))
+                    .size(10)
+                    .rerank(Rerank::new("counter(\"likes\")", 10)),
+            )
+            .await
+            .expect("reranked search");
+        assert_eq!(
+            reranked.hits[0].id, "a",
+            "the rerank did not run: the order is still the text order"
+        );
+
+        // source_exclude, applied after source as in Elasticsearch.
+        let trimmed = c
+            .search(
+                idx,
+                SearchRequest::new(Query::MatchAll)
+                    .size(1)
+                    .source_exclude(["body"]),
+            )
+            .await
+            .expect("source_exclude search");
+        let src = trimmed.hits[0].source.clone().unwrap_or(json!({}));
+        assert!(
+            src.get("body").is_none(),
+            "source_exclude was ignored: {src}"
+        );
+        assert!(src.get("rank").is_some(), "it excluded too much: {src}");
+
+        c.delete_index(idx).await.expect("drop index");
+    }
+);

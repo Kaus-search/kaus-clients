@@ -15,8 +15,17 @@ type FieldDef struct {
 	Analyzer string `json:"analyzer,omitempty"`
 	// SearchAsYouType builds prefix terms for the field.
 	SearchAsYouType bool `json:"search_as_you_type,omitempty"`
-	Positions       bool `json:"positions,omitempty"`
-	Lowercase       bool `json:"lowercase,omitempty"`
+	// Positions decides whether the field keeps term positions, which
+	// `phrase`, `phrase_prefix` and highlighting all need. Defaults to true
+	// server-side; nil leaves that alone, Ptr(false) drops them.
+	//
+	// A pointer for the same reason as Stored: as a bool with omitempty
+	// the default-true value could not be turned off.
+	Positions *bool `json:"positions,omitempty"`
+	// Lowercase indexes a folded copy of a keyword, which is what every
+	// case_insensitive query looks in. Defaults to false, so a plain bool
+	// is enough here.
+	Lowercase bool `json:"lowercase,omitempty"`
 	// Stored decides whether the field comes back in a hit's source. The
 	// server defaults it to true; nil leaves that alone.
 	//
@@ -131,24 +140,58 @@ type Collapse struct {
 	InnerHits *int   `json:"inner_hits,omitempty"`
 }
 
+// Rerank is a second scoring pass over the top `Window` hits of the first.
+//
+// The point of the window: the expression may be expensive -- it can read
+// counters, which the first pass does not -- so it runs over a bounded
+// prefix rather than every match. A window smaller than Size silently
+// leaves the tail unranked, so keep it at least as large.
+type Rerank struct {
+	Expr   string `json:"expr"`
+	Window int    `json:"window"`
+}
+
+// HighlightField is the per-field highlighting options.
+type HighlightField struct {
+	FragmentSize *int `json:"fragment_size,omitempty"`
+}
+
+// Highlight asks for matched snippets, returned per hit in Hit.Highlight.
+//
+// PreTag and PostTag default to "<em>" and "</em>" server-side; leave them
+// empty to take those. Highlighting needs the field's term positions, so a
+// text field declared with "positions": false cannot be highlighted.
+type Highlight struct {
+	Fields  map[string]HighlightField `json:"fields"`
+	PreTag  string                    `json:"pre_tag,omitempty"`
+	PostTag string                    `json:"post_tag,omitempty"`
+}
+
 // SearchRequest is a search body.
 //
 // From is a *int rather than an int because 0 is a meaningful value that
 // must not be omitted when it was asked for, and is wrong to send when it
 // was not. Size is the same.
 type SearchRequest struct {
-	Query          Query          `json:"query,omitempty"`
-	From           *int           `json:"from,omitempty"`
-	Size           *int           `json:"size,omitempty"`
-	Sort           []SortKey      `json:"sort,omitempty"`
-	Collapse       *Collapse      `json:"collapse,omitempty"`
-	Aggs           map[string]any `json:"aggs,omitempty"`
-	Source         []string       `json:"source,omitempty"`
-	Params         map[string]any `json:"params,omitempty"`
-	TimeoutMs      int            `json:"timeout_ms,omitempty"`
-	TrackTotalHits *bool          `json:"track_total_hits,omitempty"`
-	Routing        string         `json:"routing,omitempty"`
-	Cursor         string         `json:"cursor,omitempty"`
+	Query    Query          `json:"query,omitempty"`
+	From     *int           `json:"from,omitempty"`
+	Size     *int           `json:"size,omitempty"`
+	Sort     []SortKey      `json:"sort,omitempty"`
+	Collapse *Collapse      `json:"collapse,omitempty"`
+	Aggs     map[string]any `json:"aggs,omitempty"`
+	Source   []string       `json:"source,omitempty"`
+	// SourceExclude drops fields from the returned source. Applied after
+	// Source, as in Elasticsearch, so a field named in both is left out.
+	SourceExclude []string       `json:"source_exclude,omitempty"`
+	Params        map[string]any `json:"params,omitempty"`
+	// Rerank is a second scoring pass over the top hits of the first.
+	Rerank *Rerank `json:"rerank,omitempty"`
+	// Highlight asks for matched snippets, which arrive in Hit.Highlight.
+	Highlight      *Highlight `json:"highlight,omitempty"`
+	TimeoutMs      int        `json:"timeout_ms,omitempty"`
+	TrackTotalHits *bool      `json:"track_total_hits,omitempty"`
+	Routing        string     `json:"routing,omitempty"`
+	Cursor         string     `json:"cursor,omitempty"`
 
 	// Index is set by the client from the method argument; setting it here
 	// is ignored.
@@ -162,6 +205,9 @@ type Hit struct {
 	Source     map[string]any `json:"source,omitempty"`
 	SortValues []any          `json:"sort_values,omitempty"`
 	InnerHits  []Hit          `json:"inner_hits,omitempty"`
+	// Highlight holds the matched snippets, per field, when the request
+	// asked for them. Empty otherwise.
+	Highlight map[string][]string `json:"highlight,omitempty"`
 }
 
 // SearchResponse is what a search returns.
