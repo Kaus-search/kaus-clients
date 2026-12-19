@@ -175,6 +175,56 @@ jobs:
   # The one check that is not a test. This repository is public and the
   # release workflow reads credentials from secrets, so a credential written
   # into a file is both a leak and a sign someone bypassed that workflow.
+  go:
+    name: Go ${{ matrix.go }}
+    needs: server
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ["1.21", "1.22", "1.23"]
+    defaults:
+      run:
+        working-directory: clients/go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+          # go.mod, not go.sum: this client has no dependencies outside the
+          # standard library, so there is no go.sum to hash.
+          cache-dependency-path: clients/go/go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: kausd
+          path: /tmp/kausd-bin
+      - name: Start kausd
+        run: |
+          chmod +x /tmp/kausd-bin/kausd
+          /tmp/kausd-bin/kausd --data-dir /tmp/kaus-go --addr 127.0.0.1:8101 \
+            --engine tantivy --no-cost-limits &
+          for _ in $(seq 1 50); do
+            curl -sf http://127.0.0.1:8101/healthz >/dev/null && exit 0
+            sleep 0.2
+          done
+          echo "kausd did not come up" >&2
+          exit 1
+      - name: gofmt
+        # gofmt -l prints what it would change and exits 0 either way, so
+        # the test is whether it printed anything.
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then
+            echo "not gofmt'd:"; echo "$out"; exit 1
+          fi
+      - run: go vet ./...
+      - run: go vet -tags integration ./...
+      - run: go test -race ./...
+      - name: Integration tests
+        run: go test -race -tags integration ./...
+        env:
+          KAUS_URL: http://127.0.0.1:8101
+
   secrets:
     name: No credentials in the tree
     runs-on: ubuntu-latest

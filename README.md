@@ -10,6 +10,7 @@ than three.
 | TypeScript / JavaScript | [`clients/typescript`](clients/typescript) | `@kaus-search/client` | npm |
 | Python | [`clients/python`](clients/python) | `kaus-client` | PyPI |
 | Ruby | [`clients/ruby`](clients/ruby) | `kaus-client` | RubyGems |
+| Go | [`clients/go`](clients/go) | `github.com/Kaus-search/kaus-clients/clients/go` | pkg.go.dev |
 
 Each client has its own README with install instructions, a worked example and a
 complete API reference. Read that one; this page is about what they have in
@@ -17,7 +18,7 @@ common.
 
 ## What they cover
 
-All three wrap the whole native `/v1` surface:
+All four wrap the whole native `/v1` surface:
 
 ```
 GET    /v1/indices                        list indices
@@ -79,7 +80,7 @@ client already, which is the point of it existing.
 client that opens a TCP connection per search spends longer in the handshake
 than Kaus spends searching — a counter bump is 0.06 ms on the server's own
 benchmark, which is less than a loopback connect. Pool size is configurable in
-all three.
+all four.
 
 **Typed errors.** The server answers every failure with
 `{"error": {"type": "...", "message": "..."}}` and a status from its own
@@ -99,7 +100,10 @@ honoured. Each README lists exactly which calls are retried.
 **Idiomatic, not transliterated.** TypeScript gets discriminated unions, real
 generics and promises. Python gets type hints, a sync client and an async one
 with the same methods. Ruby gets snake_case, `?` predicates, blocks and
-Enumerators. They are the same API, not the same code shape.
+Enumerators. Go gets `errors.Is` sentinels rather than an exception
+hierarchy, functional options, `context.Context` on every call, and no
+dependencies outside the standard library. They are the same API, not the
+same code shape.
 
 ## The parts of Kaus worth reaching for
 
