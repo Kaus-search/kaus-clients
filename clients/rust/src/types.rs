@@ -40,6 +40,18 @@ pub struct Field {
     pub multi: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub analyzer: Option<String>,
+    /// Index a folded copy of a `keyword`, which is what every
+    /// `case_insensitive` query looks in. Without it, asking for one is
+    /// refused by name rather than answered case-sensitively.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lowercase: bool,
+    /// Term positions, for a `text` field. Required by `phrase` and
+    /// `phrase_prefix`; the server refuses them without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub positions: Option<bool>,
+    /// Index shingles and an edge-ngram copy, for search-as-you-type.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub search_as_you_type: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dims: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -56,6 +68,9 @@ impl Field {
             fast: false,
             multi: false,
             analyzer: None,
+            lowercase: false,
+            positions: None,
+            search_as_you_type: false,
             dims: None,
             similarity: None,
         }
@@ -84,6 +99,23 @@ impl Field {
     }
     pub fn analyzer(mut self, a: impl Into<String>) -> Field {
         self.analyzer = Some(a.into());
+        self
+    }
+    /// Index a folded copy of this `keyword`, so `case_insensitive`
+    /// queries have something to look in.
+    pub fn lowercase(mut self) -> Field {
+        self.lowercase = true;
+        self
+    }
+    /// Term positions, for a `text` field. On by default server-side;
+    /// pass `false` to drop them, which also drops `phrase` support.
+    pub fn positions(mut self, on: bool) -> Field {
+        self.positions = Some(on);
+        self
+    }
+    /// Index shingles and an edge-ngram copy, for search-as-you-type.
+    pub fn search_as_you_type(mut self) -> Field {
+        self.search_as_you_type = true;
         self
     }
     /// Vector length, for a `dense_vector` field. Required there, and a

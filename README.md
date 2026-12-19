@@ -177,7 +177,7 @@ Every client's integration suite skips itself when no server answers, so one
 command works either way. That is also the trap: a suite that silently skipped
 is a suite that proved nothing. Each language's CI job starts a real `kausd`
 before running it, and the clients in this repository have between them shipped
-fourteen wire-format mistakes that passed their unit tests and failed on first
+twenty wire-format mistakes that passed their unit tests and failed on first
 contact with a live server.
 
 Four of those came out of one audit, which took every variant of every tagged
@@ -189,6 +189,19 @@ missing from a closed Rust enum, so it could not be sent. Vector search was
 unreachable from four of the six clients — no way to declare the field, and in
 TypeScript no way to spell the query either, because `Query` is a closed union.
 None of it was hard to fix. All of it had shipped.
+
+Widening the same audit from *which variants exist* to *which fields each
+variant has* found six more, all in the Rust client, all in the query DSL.
+`regexp` and `wildcard` carried `value` where the server wants `pattern`;
+`script_score` and `script_filter` carried `script` where it wants `expr`;
+`multi_match` carried a list of strings where it wants objects. Those are
+a 400 on every call — the client could not run a regexp, a wildcard, a
+scripted score or a multi-field match at all. `const_score` was worse: it
+carried `score` where the server wants `boost`, and because the server
+drops an unread key rather than refusing it, the request returned 200 and
+scored every hit 1.0 whatever constant you asked for. The client now has
+one test that sends all twenty-six query variants to a live server and
+checks the answers, which is the test that should have existed first.
 
 The matching rule: **a method with no integration test is a method that does
 not work.** Not "might not" — the ones listed above did not, for their whole

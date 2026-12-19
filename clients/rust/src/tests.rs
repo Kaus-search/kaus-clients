@@ -230,6 +230,63 @@ fn every_counter_op_has_its_own_shape() {
 }
 
 #[test]
+fn every_query_variant_uses_the_servers_own_key() {
+    // Six of these were guessed and none were ever sent to a server. Four
+    // were a 400 on every call; `const_score` was a 200 that silently
+    // scored 1.0, and `multi_match` sent strings where the server wants
+    // objects. Pinned here as well as in the integration suite, so a
+    // rename has to be deliberate.
+    let v = |q: Query| serde_json::to_value(q).unwrap();
+
+    assert_eq!(
+        v(Query::regexp("tag", "a.*")),
+        json!({"type": "regexp", "field": "tag", "pattern": "a.*"}),
+        "regexp carries `pattern`, not `value`"
+    );
+    assert_eq!(
+        v(Query::wildcard("tag", "a*")),
+        json!({"type": "wildcard", "field": "tag", "pattern": "a*"}),
+        "wildcard carries `pattern`, not `value`"
+    );
+    assert_eq!(
+        v(Query::MatchAll.script_score("1.0")),
+        json!({"type": "script_score", "query": {"type": "match_all"}, "expr": "1.0"}),
+        "script_score carries `expr`, not `script`"
+    );
+    assert_eq!(
+        v(Query::MatchAll.script_filter("true")),
+        json!({"type": "script_filter", "query": {"type": "match_all"}, "expr": "true"}),
+        "script_filter carries `expr`, not `script`"
+    );
+    assert_eq!(
+        v(Query::MatchAll.const_score(Some(7.0))),
+        json!({"type": "const_score", "query": {"type": "match_all"}, "boost": 7.0}),
+        "const_score carries `boost`, not `score`"
+    );
+    assert_eq!(
+        v(Query::multi_match(
+            vec!["title".into(), FieldBoost::new("body").boost(0.5)],
+            "fox"
+        )),
+        json!({
+            "type": "multi_match",
+            "fields": [{"field": "title"}, {"field": "body", "boost": 0.5}],
+            "text": "fox"
+        }),
+        "multi_match takes objects, not bare strings"
+    );
+    assert_eq!(
+        v(Query::term("tag", "a").case_insensitive(true)),
+        json!({"type": "term", "field": "tag", "value": "a", "case_insensitive": true})
+    );
+    // ...and the flag is omitted when it is not asked for.
+    assert_eq!(
+        v(Query::term("tag", "a")),
+        json!({"type": "term", "field": "tag", "value": "a"})
+    );
+}
+
+#[test]
 fn a_doc_put_sends_value_not_doc() {
     // The key `index` uses is `doc`; the key this one uses is `value`. They
     // sit next to each other in the enum and this one shipped wrong, so it

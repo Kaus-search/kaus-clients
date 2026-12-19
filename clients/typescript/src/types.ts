@@ -153,7 +153,19 @@ export type ScoreMode = 'replace' | 'multiply' | 'sum' | 'min' | 'max';
 export type Query =
   | { type: 'match_all' }
   | { type: 'match_none' }
-  | { type: 'term'; field: string; value: Value }
+  | {
+      type: 'term';
+      field: string;
+      value: Value;
+      /**
+       * Match the field's folded form. Needs a keyword declared
+       * `lowercase: true`, which is what writes the folded subfield; a
+       * `text` field is already folded by its analyzer. Asking for it on an
+       * unfolded keyword is refused by name rather than answered
+       * case-sensitively.
+       */
+      case_insensitive?: boolean;
+    }
   /**
    * The `k` nearest vectors by the field's similarity.
    *

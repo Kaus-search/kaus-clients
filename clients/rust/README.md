@@ -136,6 +136,38 @@ takes a `doc`; they sit next to each other and this client had them
 swapped, so every `doc_put` it sent was refused with *missing field
 `value`*. Use `BulkOp::doc_put`, which cannot get it wrong.
 
+**Every query variant now carries the server's own keys**, and six of them
+did not. `regexp` and `wildcard` took `value` where the server wants
+`pattern`; `script_score` and `script_filter` took `script` where it wants
+`expr`; `multi_match` took `Vec<String>` where it wants `Vec<FieldBoost>`.
+Those four were a 400 on every call. `const_score` took `score` where the
+server wants `boost`, which was worse: the server drops an unread key, so
+the request succeeded and every hit scored 1.0 whatever constant you
+passed. And `term` had no `case_insensitive` at all. The constructors and
+the chained setters now cover every field the server reads:
+
+```rust
+# use kaus_client::{FieldBoost, Query, ScoreMode};
+let q = Query::multi_match(
+    vec!["title".into(), FieldBoost::new("body").boost(0.5)],
+    "hobbit",
+)
+.operator("and")
+.fuzziness_auto(4, 8)
+.tie_breaker(0.3);
+
+let folded = Query::term("tag", "alpha").case_insensitive(true);
+let ranked = Query::MatchAll
+    .script_score("score() * (1.0 + saturation(counter("likes"), 50.0))")
+    .mode(ScoreMode::Replace)
+    .min_score(0.1);
+```
+
+`case_insensitive` needs the keyword declared `Field::new("tag",
+"keyword").lowercase()`, which is what writes the folded copy it reads.
+Without it the server refuses the query by name rather than quietly
+answering case-sensitively.
+
 ## Errors
 
 Every failure is a typed variant carrying the server's own explanation,

@@ -502,3 +502,188 @@ live!(
         c.delete_index(idx).await.expect("drop index");
     }
 );
+
+live!(
+    every_query_variant_reaches_the_server,
+    |c: Client| async move {
+        // The test this client did not have, and the reason six of its
+        // query variants were wrong. A unit test asserts that the client
+        // produces what the client produces; only the server knows whether
+        // `regexp` carries `pattern` or `value`.
+        //
+        // Four of the six were a 400 on every call: `regexp` and `wildcard`
+        // sent `value` where the server wants `pattern`, `script_score` and
+        // `script_filter` sent `script` where it wants `expr`, and
+        // `multi_match` sent a list of strings where it wants objects. The
+        // other two were worse than a 400, because an unread key is dropped
+        // and the request succeeds: `const_score` sent `score` instead of
+        // `boost` and scored every hit 1.0, and `term` had no way to ask
+        // for case folding at all.
+        let idx = "rs_allqueries";
+        let _ = c.delete_index(idx).await;
+        c.create_index(
+            idx,
+            IndexSchema::new(
+                idx,
+                "id",
+                vec![
+                    Field::new("id", "keyword"),
+                    Field::new("title", "text"),
+                    Field::new("body", "text"),
+                    // lowercase, so the folded subfield exists for the
+                    // case-insensitive clauses to look in.
+                    Field::new("tag", "keyword").fast().lowercase(),
+                    Field::new("year", "i64").fast(),
+                ],
+            )
+            .counter(CounterDef::new("likes", "i64")),
+        )
+        .await
+        .expect("create index");
+        c.bulk_with(
+            idx,
+            vec![
+                BulkOp::index(json!({
+                    "id": "1", "title": "the quick brown fox",
+                    "body": "jumps over the lazy dog", "tag": "Alpha", "year": 2001
+                })),
+                BulkOp::index(json!({
+                    "id": "2", "title": "a slow green turtle",
+                    "body": "naps beneath the fern", "tag": "beta", "year": 2010
+                })),
+            ],
+            &WriteOptions::refresh(),
+        )
+        .await
+        .expect("bulk");
+
+        // Every variant, each asserted to come back without an error and to
+        // match what it should. `expected` is the hit count; the point is
+        // that the request is accepted *and* answers the right question.
+        let cases: Vec<(&str, Query, usize)> = vec![
+            ("match_all", Query::MatchAll, 2),
+            ("match_none", Query::MatchNone, 0),
+            ("term", Query::term("tag", "Alpha"), 1),
+            (
+                "term case_insensitive",
+                Query::term("tag", "alpha").case_insensitive(true),
+                1,
+            ),
+            (
+                "terms",
+                Query::terms("tag", vec![json!("Alpha"), json!("beta")]),
+                2,
+            ),
+            ("exists", Query::exists("title"), 2),
+            ("range", Query::range("year").gte(2005), 1),
+            ("match", Query::match_("title", "quick"), 1),
+            (
+                "match with options",
+                Query::match_("title", "quick brown")
+                    .operator("and")
+                    .boost(2.0),
+                1,
+            ),
+            (
+                "multi_match",
+                Query::multi_match(
+                    vec!["title".into(), FieldBoost::new("body").boost(0.5)],
+                    "fox",
+                )
+                .tie_breaker(0.3),
+                1,
+            ),
+            ("phrase", Query::phrase("title", "quick brown").slop(0), 1),
+            (
+                "phrase_prefix",
+                Query::phrase_prefix("title", "quick bro"),
+                1,
+            ),
+            (
+                "match_bool_prefix",
+                Query::match_bool_prefix("title", "quick bro"),
+                1,
+            ),
+            (
+                "dis_max",
+                Query::dis_max(vec![
+                    Query::match_("title", "quick"),
+                    Query::match_("body", "fern"),
+                ])
+                .tie_breaker(0.5),
+                2,
+            ),
+            ("prefix", Query::prefix("tag", "Alph"), 1),
+            (
+                "prefix case_insensitive",
+                Query::prefix("tag", "ALPH").case_insensitive(true),
+                1,
+            ),
+            ("fuzzy", Query::fuzzy("title", "quik").fuzziness(1), 1),
+            ("regexp", Query::regexp("tag", "Alph.*"), 1),
+            (
+                "regexp case_insensitive",
+                Query::regexp("tag", "alph.*").case_insensitive(true),
+                1,
+            ),
+            ("wildcard", Query::wildcard("tag", "Alph*"), 1),
+            (
+                "wildcard case_insensitive",
+                Query::wildcard("tag", "ALPH*").case_insensitive(true),
+                1,
+            ),
+            (
+                "bool",
+                Bool::new()
+                    .must(Query::match_("title", "quick"))
+                    .filter(Query::range("year").lte(2005))
+                    .must_not(Query::term("tag", "beta"))
+                    .build(),
+                1,
+            ),
+            ("const_score", Query::MatchAll.const_score(Some(7.0)), 2),
+            ("boost", Query::match_("title", "quick").boost(3.0), 1),
+            (
+                "script_score",
+                Query::MatchAll.script_score("1.0 + counter(\"likes\")"),
+                2,
+            ),
+            (
+                "script_filter",
+                Query::MatchAll.script_filter("year > 2005"),
+                1,
+            ),
+        ];
+
+        for (name, query, expected) in cases {
+            let res = c
+                .search(idx, SearchRequest::new(query).size(10))
+                .await
+                .unwrap_or_else(|e| panic!("{name} was refused by the server: {e}"));
+            assert_eq!(
+                res.hits.len(),
+                expected,
+                "{name} returned {} hits, expected {expected}",
+                res.hits.len()
+            );
+        }
+
+        // `const_score` carries its constant as `boost`. Sent as `score` it
+        // was an unread key, so the server dropped it and scored 1.0 -- a
+        // 200 with the wrong answer, which no status check would catch.
+        let scored = c
+            .search(
+                idx,
+                SearchRequest::new(Query::MatchAll.const_score(Some(7.0))).size(1),
+            )
+            .await
+            .expect("const_score");
+        assert!(
+            (scored.hits[0].score - 7.0).abs() < 0.001,
+            "const_score scored {} rather than the 7.0 it was given",
+            scored.hits[0].score
+        );
+
+        c.delete_index(idx).await.expect("drop index");
+    }
+);

@@ -438,5 +438,54 @@ test('vectors and the rest of the aggregations', { skip: up ? false : `no kausd 
     }
   });
 
+  await t.test('term takes case_insensitive, like its three siblings', async () => {
+    // `prefix`, `regexp` and `wildcard` have always taken this. `term`
+    // declared no such field server-side, so the key was read off the
+    // request and dropped: 200, and the case-sensitive match, which for the
+    // lowercased needle anyone would send is zero hits and no explanation.
+    const index = `ts_ci_${Date.now()}`;
+    await client.createIndex(index, {
+      id_field: 'id',
+      fields: [
+        { name: 'id', type: 'keyword' },
+        // `lowercase` is what writes the folded subfield the flag reads.
+        { name: 'tag', type: 'keyword', lowercase: true, fast: true },
+        { name: 'plain', type: 'keyword' },
+      ],
+    });
+    try {
+      await client.bulk(
+        index,
+        [
+          { op: 'index', doc: { id: '1', tag: 'Alpha', plain: 'Alpha' } },
+          { op: 'index', doc: { id: '2', tag: 'alpha', plain: 'alpha' } },
+        ],
+        { refresh: true },
+      );
+
+      const sensitive = await client.search(index, {
+        query: { type: 'term', field: 'tag', value: 'Alpha' },
+      });
+      assert.equal(sensitive.hits.length, 1, 'a plain term must stay case-sensitive');
+
+      const folded = await client.search(index, {
+        query: { type: 'term', field: 'tag', value: 'ALPHA', case_insensitive: true },
+      });
+      assert.equal(folded.hits.length, 2);
+
+      // Without `lowercase` there is no folded column, and the server says
+      // so by name rather than quietly answering case-sensitively.
+      await assert.rejects(
+        () =>
+          client.search(index, {
+            query: { type: 'term', field: 'plain', value: 'ALPHA', case_insensitive: true },
+          }),
+        /lowercase/,
+      );
+    } finally {
+      await client.deleteIndex(index);
+    }
+  });
+
   client.close();
 });

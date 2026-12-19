@@ -55,7 +55,7 @@ mod types;
 
 pub use error::{ApiError, Error, Result};
 pub use ops::{BulkOp, CounterOp, UpdateOp};
-pub use query::{Bool, Query};
+pub use query::{Bool, FieldBoost, Fuzziness, Query, ScoreMode};
 pub use types::*;
 
 use serde::de::DeserializeOwned;
