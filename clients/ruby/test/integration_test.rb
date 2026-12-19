@@ -123,7 +123,8 @@ class IntegrationTest < Minitest::Test
       assert_equal 0, control["hits"].length, "the stock analyzer must not expand"
 
       got = kaus.get_index(name)
-      assert_equal ["withsyn"], got["schema"]["analyzers"].map { |a| a["name"] }
+      names = got["schema"]["analyzers"].map { |a| a["name"] }
+      assert_equal ["withsyn"], names
     ensure
       kaus.delete_index(name)
     end
