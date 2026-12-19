@@ -114,6 +114,30 @@ func TestRoundTrip(t *testing.T) {
 		t.Errorf("the liked document did not come first: %+v", ranked.Hits)
 	}
 
+	// Names, not objects. This call was declared as []IndexInfo and no
+	// test here ever made it, so it had never once decoded a real answer.
+	names, err := c.ListIndices(ctx)
+	if err != nil {
+		t.Fatalf("ListIndices: %v", err)
+	}
+	found := false
+	for _, n := range names {
+		if n == index {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("ListIndices did not mention %s: %v", index, names)
+	}
+
+	info, err := c.GetIndex(ctx, index)
+	if err != nil {
+		t.Fatalf("GetIndex: %v", err)
+	}
+	if info.Stats.NumDocs != 3 {
+		t.Errorf("GetIndex NumDocs = %d, want 3", info.Stats.NumDocs)
+	}
+
 	got, err := c.Get(ctx, index, "1")
 	if err != nil {
 		t.Fatalf("Get: %v", err)

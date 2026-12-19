@@ -505,9 +505,23 @@ impl Client {
 
     // ---- indices ---------------------------------------------------
 
-    pub async fn list_indices(&self) -> Result<Vec<IndexInfo>> {
-        self.json(reqwest::Method::GET, "/v1/indices", &[], None)
-            .await
+    /// The name of every index on the node.
+    ///
+    /// Names, not objects: the route answers `{"indices": ["books", ...]}`.
+    /// This returned `Vec<IndexInfo>` until a Java client was written
+    /// against the same route and found that nothing here ever called it;
+    /// a list of structs cannot deserialize a list of strings, so it had
+    /// never worked. Call [`Client::get_index`] for a schema and its stats.
+    pub async fn list_indices(&self) -> Result<Vec<String>> {
+        #[derive(serde::Deserialize)]
+        struct Res {
+            #[serde(default)]
+            indices: Vec<String>,
+        }
+        let res: Res = self
+            .json(reqwest::Method::GET, "/v1/indices", &[], None)
+            .await?;
+        Ok(res.indices)
     }
 
     pub async fn create_index(&self, index: &str, schema: IndexSchema) -> Result<Acknowledged> {

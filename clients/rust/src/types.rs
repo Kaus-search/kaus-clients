@@ -360,12 +360,37 @@ pub struct MgetResponse {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct IndexInfo {
+    /// The server does not repeat the name at the top level of
+    /// `GET /v1/indices/{index}`; it is inside `schema`. Use
+    /// [`IndexInfo::name`], which looks in both places.
     #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub stats: Option<Value>,
+    #[serde(default)]
+    pub schema: Option<Value>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+impl IndexInfo {
+    /// The index's name, from wherever the server put it.
+    pub fn name(&self) -> &str {
+        if !self.name.is_empty() {
+            return &self.name;
+        }
+        self.schema
+            .as_ref()
+            .and_then(|s| s.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+    }
+
+    /// One field of `stats`, as an integer. `None` when the server did not
+    /// report it.
+    pub fn stat(&self, key: &str) -> Option<i64> {
+        self.stats.as_ref()?.get(key)?.as_i64()
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

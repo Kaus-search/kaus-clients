@@ -19,13 +19,21 @@ func writeParams(refresh Refresh, ifVersion *int64) url.Values {
 	return v
 }
 
-// ListIndices returns every index on the node.
-func (c *Client) ListIndices(ctx context.Context) ([]IndexInfo, error) {
-	var out []IndexInfo
+// ListIndices returns the name of every index on the node.
+//
+// Names, not objects: the route answers {"indices": ["books", ...]}. This
+// returned []IndexInfo until a Java client was written against the same
+// route and found that nothing here ever called it; a list of objects
+// cannot decode a list of strings, so it had never worked. Call GetIndex
+// for a schema and its stats.
+func (c *Client) ListIndices(ctx context.Context) ([]string, error) {
+	var out struct {
+		Indices []string `json:"indices"`
+	}
 	err := c.do(ctx, request{
 		method: http.MethodGet, path: "/v1/indices", idempotent: true,
 	}, &out)
-	return out, err
+	return out.Indices, err
 }
 
 // CreateIndex creates an index from a schema.

@@ -64,6 +64,33 @@ live!(health_and_metrics, |c: Client| async move {
     );
 });
 
+live!(
+    the_index_list_is_names_not_objects,
+    |c: Client| async move {
+        let idx = "rs_listindices";
+        fresh(&c, idx).await;
+
+        // `{"indices": ["books", ...]}`. This was declared as
+        // `Vec<IndexInfo>` and no test ever called it, so it had never once
+        // deserialized a real answer.
+        let names = c.list_indices().await.expect("list_indices");
+        assert!(
+            names.iter().any(|n| n == idx),
+            "list_indices did not mention {idx}: {names:?}"
+        );
+
+        let info = c.get_index(idx).await.expect("get_index");
+        assert_eq!(
+            info.name(),
+            idx,
+            "the name is inside `schema`, not beside it"
+        );
+        assert_eq!(info.stat("num_docs"), Some(0));
+
+        c.delete_index(idx).await.expect("drop index");
+    }
+);
+
 live!(a_document_round_trips, |c: Client| async move {
     let idx = "rs_roundtrip";
     fresh(&c, idx).await;
