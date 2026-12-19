@@ -241,8 +241,11 @@ type Hit struct {
 
 // SearchResponse is what a search returns.
 type SearchResponse struct {
-	TookMs   int64          `json:"took_ms"`
-	Total    int64          `json:"total"`
+	TookMs int64 `json:"took_ms"`
+	Total  int64 `json:"total"`
+	// TimedOut is true when the deadline cut the search short. The hits
+	// are then a partial answer and Total counts only what was reached;
+	// nothing else in the response tells them apart from a complete one.
 	TimedOut bool           `json:"timed_out"`
 	Hits     []Hit          `json:"hits"`
 	Aggs     map[string]any `json:"aggs,omitempty"`

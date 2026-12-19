@@ -288,6 +288,12 @@ class Hit(TypedDict, total=False):
 class SearchResponse(TypedDict, total=False):
     took_ms: int
     total: int
+    #: True when the deadline cut the search short. The hits are then a
+    #: partial answer and ``total`` counts only what was reached; nothing
+    #: else in the response tells them apart from a complete one.
+    #: True when the deadline cut the search short. The hits are then a
+    #: partial answer and ``total`` counts only what was reached; nothing
+    #: else in the response tells them apart from a complete one.
     timed_out: bool
     hits: Sequence[Hit]
     aggs: Mapping[str, Any]

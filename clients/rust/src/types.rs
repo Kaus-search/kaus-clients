@@ -608,6 +608,18 @@ pub struct SearchResponse {
     pub total: u64,
     #[serde(default)]
     pub took_ms: f64,
+    /// True when the deadline cut the search short.
+    ///
+    /// The hits are then a partial answer to the question asked, and
+    /// `total` counts only what was reached. Nothing else in the response
+    /// distinguishes that from a complete one, so a caller that sets
+    /// [`SearchRequest::timeout_ms`] and does not read this is reporting
+    /// partial results as final.
+    #[serde(default)]
+    pub timed_out: bool,
+    /// The cursor to pass to the next page, when the search opened one.
+    #[serde(default)]
+    pub cursor: Option<String>,
     #[serde(default)]
     pub aggs: BTreeMap<String, Value>,
     #[serde(flatten)]
