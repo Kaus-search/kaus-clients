@@ -249,6 +249,60 @@ jobs:
         env:
           KAUS_URL: http://127.0.0.1:8101
 
+  rust:
+    name: Rust ${{ matrix.rust }}
+    needs: server
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # stable only. A minimum supported version is a promise, and this
+        # has not been tested against one, so it is not claimed.
+        rust: ["stable"]
+    defaults:
+      run:
+        working-directory: clients/rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.rust }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: clients/rust
+      - uses: actions/download-artifact@v4
+        with:
+          name: kausd
+          path: /tmp/kausd-bin
+      - name: Start kausd
+        run: |
+          chmod +x /tmp/kausd-bin/kausd
+          /tmp/kausd-bin/kausd --data-dir /tmp/kaus-rust --addr 127.0.0.1:9200 \
+            --engine tantivy --no-cost-limits &
+          for _ in $(seq 1 50); do
+            curl -sf http://127.0.0.1:9200/healthz >/dev/null && exit 0
+            sleep 0.2
+          done
+          echo "kausd did not come up" >&2
+          exit 1
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      # Build the examples too: examples/roundtrip.rs is the README's
+      # headline example, extracted so that a broken one fails here rather
+      # than in front of the first person who tries it.
+      - run: cargo build --all-targets
+      - name: Unit tests
+        run: cargo test --lib --doc
+      - name: Integration tests against a live kausd
+        run: cargo test --test integration
+        env:
+          KAUS_URL: http://127.0.0.1:9200
+      - name: The README example actually runs
+        run: cargo run --example roundtrip
+        env:
+          KAUS_URL: http://127.0.0.1:9200
+
   secrets:
     name: No credentials in the tree
     runs-on: ubuntu-latest

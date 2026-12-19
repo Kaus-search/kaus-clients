@@ -1,0 +1,421 @@
+//! Request and response shapes.
+
+use crate::query::Query;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// A field in an index schema.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Field {
+    pub name: String,
+    pub r#type: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stored: bool,
+    /// Required for sorting, aggregating or ranking on this field. A query
+    /// that sorts on a field without it is refused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fast: bool,
+    /// Whether the field accepts an array.
+    ///
+    /// Without it, indexing `["a","b"]` is a 400: *field `tags` is not
+    /// multi-valued but got an array*. A dense vector is implicitly multi
+    /// and must not set this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multi: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analyzer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dims: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub similarity: Option<String>,
+}
+
+impl Field {
+    pub fn new(name: impl Into<String>, r#type: impl Into<String>) -> Field {
+        Field {
+            name: name.into(),
+            r#type: r#type.into(),
+            stored: false,
+            fast: false,
+            multi: false,
+            analyzer: None,
+            dims: None,
+            similarity: None,
+        }
+    }
+    pub fn stored(mut self) -> Field {
+        self.stored = true;
+        self
+    }
+    /// Make the field usable for sorting, aggregating and ranking.
+    pub fn fast(mut self) -> Field {
+        self.fast = true;
+        self
+    }
+    /// Let the field hold an array of values.
+    pub fn multi(mut self) -> Field {
+        self.multi = true;
+        self
+    }
+    pub fn analyzer(mut self, a: impl Into<String>) -> Field {
+        self.analyzer = Some(a.into());
+        self
+    }
+    pub fn dims(mut self, d: usize) -> Field {
+        self.dims = Some(d);
+        self
+    }
+}
+
+/// A counter the index will accept writes for.
+///
+/// Counters are **declared**, not created on first write: incrementing a
+/// name the schema does not list is a 400 *unknown counter*. They are a
+/// separate store from the document, which is why they have their own
+/// endpoint and their own section of the mapping.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CounterDef {
+    pub name: String,
+    pub r#type: String,
+    #[serde(default)]
+    pub default: f64,
+}
+
+impl CounterDef {
+    pub fn new(name: impl Into<String>, r#type: impl Into<String>) -> CounterDef {
+        CounterDef {
+            name: name.into(),
+            r#type: r#type.into(),
+            default: 0.0,
+        }
+    }
+}
+
+/// An index schema.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IndexSchema {
+    pub name: String,
+    /// Must name one of `fields`.
+    pub id_field: String,
+    pub fields: Vec<Field>,
+    /// Counters this index accepts. Writing to an undeclared counter is a
+    /// 400, so anything you intend to increment belongs here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counters: Vec<CounterDef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shards: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_interval_ms: Option<u64>,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl IndexSchema {
+    /// Declare a counter on this index.
+    pub fn counter(mut self, c: CounterDef) -> IndexSchema {
+        self.counters.push(c);
+        self
+    }
+
+    pub fn new(
+        name: impl Into<String>,
+        id_field: impl Into<String>,
+        fields: Vec<Field>,
+    ) -> IndexSchema {
+        IndexSchema {
+            name: name.into(),
+            id_field: id_field.into(),
+            fields,
+            counters: Vec::new(),
+            shards: None,
+            commit_interval_ms: None,
+            extra: BTreeMap::new(),
+        }
+    }
+}
+
+/// How to sort.
+///
+/// Two things to know, both of which cost this client a live-server
+/// failure before they were written down:
+///
+/// - `field` is **always required**, including for an expression sort,
+///   where it is the literal `_expr` and `expr` carries the expression.
+///   Omitting it is a 400 `missing field 'field'`.
+/// - Direction is **`desc: bool`**, not `order: "asc" | "desc"`. An
+///   `order` key is not rejected -- the server notes unread keys and drops
+///   them -- so sending the Elasticsearch spelling gives you ascending
+///   results and no error at all. That is the worse failure of the two.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SortKey {
+    pub field: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub desc: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expr: Option<String>,
+    /// Where documents that lack the field sort.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing_last: bool,
+}
+
+impl SortKey {
+    /// Sort by a field. It needs `fast: true` in the schema.
+    pub fn field(name: impl Into<String>, descending: bool) -> SortKey {
+        SortKey {
+            field: name.into(),
+            desc: descending,
+            expr: None,
+            missing_last: false,
+        }
+    }
+    pub fn score() -> SortKey {
+        SortKey {
+            field: "_score".into(),
+            desc: true,
+            expr: None,
+            missing_last: false,
+        }
+    }
+    /// Sort by an expression. `field` is set to `_expr`, which the server
+    /// requires even though `expr` carries the real instruction.
+    pub fn expr(expression: impl Into<String>, descending: bool) -> SortKey {
+        SortKey {
+            field: "_expr".into(),
+            desc: descending,
+            expr: Some(expression.into()),
+            missing_last: false,
+        }
+    }
+    /// Put documents missing the field at the end.
+    pub fn missing_last(mut self) -> SortKey {
+        self.missing_last = true;
+        self
+    }
+}
+
+/// A search request.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SearchRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub query: Option<Query>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sort: Vec<SortKey>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track_total_hits: Option<bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub aggs: BTreeMap<String, Value>,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl SearchRequest {
+    pub fn new(query: Query) -> SearchRequest {
+        SearchRequest {
+            query: Some(query),
+            ..Default::default()
+        }
+    }
+    pub fn size(mut self, n: usize) -> SearchRequest {
+        self.size = Some(n);
+        self
+    }
+    pub fn from(mut self, n: usize) -> SearchRequest {
+        self.from = Some(n);
+        self
+    }
+    pub fn sort(mut self, k: SortKey) -> SearchRequest {
+        self.sort.push(k);
+        self
+    }
+    pub fn track_total_hits(mut self, yes: bool) -> SearchRequest {
+        self.track_total_hits = Some(yes);
+        self
+    }
+    pub fn agg(mut self, name: impl Into<String>, body: Value) -> SearchRequest {
+        self.aggs.insert(name.into(), body);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Hit {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub score: f64,
+    /// The stored document. The server calls this `source`; a client that
+    /// reads `doc` gets `None` on every hit and no error anywhere.
+    #[serde(default)]
+    pub source: Option<Value>,
+    /// The values this hit sorted on, when the request sorted.
+    #[serde(default)]
+    pub sort_values: Vec<Value>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SearchResponse {
+    #[serde(default)]
+    pub hits: Vec<Hit>,
+    #[serde(default)]
+    pub total: u64,
+    #[serde(default)]
+    pub took_ms: f64,
+    #[serde(default)]
+    pub aggs: BTreeMap<String, Value>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WriteResponse {
+    #[serde(default)]
+    pub id: String,
+    /// `created` or `updated`. For a counters write this describes the
+    /// **counter record**, not the document: the first counters call on a
+    /// document that already exists still reports `created`, because the
+    /// document had no counters until it made some.
+    #[serde(default)]
+    pub result: String,
+    #[serde(default)]
+    pub version: u64,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BulkItem {
+    /// Position in the batch you sent.
+    #[serde(default)]
+    pub item: usize,
+    #[serde(default)]
+    pub op: String,
+    #[serde(default)]
+    pub id: String,
+    /// Per-line HTTP status. This, not an `error` key, is how a bulk
+    /// response reports that one line failed while the request as a whole
+    /// returned 200.
+    #[serde(default)]
+    pub status: u16,
+    #[serde(default)]
+    pub error: Option<Value>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl BulkItem {
+    /// Whether this line failed.
+    pub fn failed(&self) -> bool {
+        self.error.is_some() || (self.status != 0 && !(200..300).contains(&self.status))
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BulkResponse {
+    #[serde(default)]
+    pub errors: bool,
+    #[serde(default)]
+    pub items: Vec<BulkItem>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl BulkResponse {
+    /// The items that failed. A bulk request answers 200 with
+    /// `errors: true` when individual lines failed, so checking the
+    /// request's status alone silently loses writes.
+    pub fn failures(&self) -> Vec<&BulkItem> {
+        self.items.iter().filter(|i| i.failed()).collect()
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct GetDocResponse {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub found: bool,
+    /// The stored document, under the name the server uses.
+    #[serde(default)]
+    pub source: Option<Value>,
+    #[serde(default)]
+    pub version: u64,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct MgetResponse {
+    #[serde(default)]
+    pub docs: Vec<GetDocResponse>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct IndexInfo {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub stats: Option<Value>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Acknowledged {
+    #[serde(default)]
+    pub acknowledged: bool,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CountResponse {
+    #[serde(default)]
+    pub count: u64,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AnalyzeResponse {
+    #[serde(default)]
+    pub tokens: Vec<Value>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ExplainResponse {
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NamedQuery {
+    #[serde(flatten)]
+    pub body: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RoleResponse {
+    #[serde(default)]
+    pub role: String,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LoggingResponse {
+    #[serde(default)]
+    pub level: String,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}

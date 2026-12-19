@@ -1,0 +1,173 @@
+# kaus-client
+
+A Rust client for [kausd](https://github.com/Kaus-search/kausd).
+
+Async, built on `reqwest`. No unsafe code.
+
+```toml
+[dependencies]
+kaus-client = "0.1"
+tokio = { version = "1", features = ["full"] }
+serde_json = "1"
+```
+
+## A round trip
+
+```rust
+use kaus_client::{Client, Field, IndexSchema, Query, SearchRequest, SortKey, WriteOptions};
+use serde_json::json;
+
+#[tokio::main]
+async fn main() -> kaus_client::Result<()> {
+    let kaus = Client::new("http://localhost:9200")?;
+
+    kaus.create_index(
+        "books",
+        IndexSchema::new(
+            "books",
+            "id",
+            vec![
+                Field::new("id", "keyword").stored(),
+                Field::new("title", "text").stored(),
+                Field::new("year", "i64").stored().fast(),
+                Field::new("tags", "keyword").stored().fast().multi(),
+            ],
+        ),
+    )
+    .await?;
+
+    kaus.index_with(
+        "books",
+        json!({"id": "1", "title": "The Hobbit", "year": 1937, "tags": ["fantasy"]}),
+        &WriteOptions::refresh(),
+    )
+    .await?;
+
+    let found = kaus
+        .search(
+            "books",
+            SearchRequest::new(Query::match_("title", "hobbit"))
+                .size(10)
+                .sort(SortKey::field("year", true)),
+        )
+        .await?;
+
+    for hit in &found.hits {
+        println!("{} {:?}", hit.id, hit.source);
+    }
+    Ok(())
+}
+```
+
+## Kaus is not Elasticsearch on the wire
+
+Most of the trouble in writing a client comes from assuming it is. Each of
+these cost this client a failing test against a live server before it was
+written down, and the types now make them hard to get wrong.
+
+**A query is a tagged union.**
+
+```json
+{"type": "match", "field": "title", "text": "hobbit"}
+```
+
+not `{"match": {"title": "hobbit"}}`, which is a 400 `missing field 'type'`.
+Use the [`Query`] constructors and you cannot write the wrong one.
+
+**A bulk body is one tagged object per line**, not an action/source pair:
+
+```json
+{"op": "index", "doc": {"id": "1", "title": "a"}}
+```
+
+The two-line Elasticsearch form fails *every* line with `missing field 'op'`.
+
+**An update is a list of operations**, not a replacement document:
+
+```rust
+# use kaus_client::UpdateOp;
+# use serde_json::json;
+let ops = vec![
+    UpdateOp::set("title", "final"),
+    UpdateOp::incr("views", 1.0),
+    UpdateOp::append_unique("tags", vec![json!("rust")]),
+];
+```
+
+**Sort direction is `desc: bool`, not `order: "desc"`.** This is the one to
+watch: the server notes unread keys and drops them, so sending `order`
+gives you ascending results, a 200, and no warning anywhere.
+
+**A field that holds an array must say `multi`.** Otherwise indexing
+`["a", "b"]` is a 400: *field `tags` is not multi-valued but got an array*.
+
+**Counters are declared in the schema**, not created on first write:
+
+```rust
+# use kaus_client::{CounterDef, Field, IndexSchema};
+let schema = IndexSchema::new("posts", "id", vec![Field::new("id", "keyword").stored()])
+    .counter(CounterDef::new("likes", "i64"));
+```
+
+Incrementing an undeclared counter is a 400 `unknown counter`.
+
+**The stored document comes back as `source`.** `hit.source`, not
+`hit.doc` — a client that reads the wrong one gets `None` everywhere and
+no error at all.
+
+## Errors
+
+Every failure is a typed variant carrying the server's own explanation,
+which it sends as `{"error": {"type": ..., "message": ...}}`.
+
+```rust
+use kaus_client::{Client, Error};
+
+# async fn f(kaus: Client) {
+match kaus.get("books", "1").await {
+    Ok(doc) => println!("{:?}", doc.source),
+    Err(Error::IndexNotFound(e)) => eprintln!("no such index: {}", e.reason),
+    Err(Error::DocNotFound(_)) => eprintln!("no such document"),
+    Err(Error::VersionConflict(_)) => eprintln!("somebody else wrote first"),
+    Err(e) if e.is_retryable() => eprintln!("transient: {e}"),
+    Err(e) => eprintln!("{e}"),
+}
+# }
+```
+
+`is_retryable` tells you whether sending the same request again could
+plausibly work: a 400 never will, a 503 might. The client already retries
+those itself.
+
+## Concurrency and writes
+
+`Client` is cheap to clone and clones share one connection pool, so build
+one and keep it. Retries are on by default (two, with exponential backoff)
+and apply only to failures that could succeed on a second try.
+
+Two things about writes worth knowing:
+
+- `WriteOptions::refresh()` makes a write visible to search before the call
+  returns. It forces a commit, so it is for tests and for the rare write
+  that must be readable immediately — not for a steady stream.
+- **A bulk request answers 200 even when individual lines failed.** Check
+  `response.errors` or `response.failures()`; checking only the HTTP status
+  loses writes silently.
+
+## Building and testing
+
+```bash
+cargo test                                             # unit tests, no server
+kausd --data-dir /tmp/d --addr 127.0.0.1:9200 &
+KAUS_URL=http://127.0.0.1:9200 cargo test --test integration
+```
+
+The integration tests are the ones that matter. The unit tests here pin the
+JSON this client emits, and that is useful, but they cannot tell you the
+server agrees — the Go client in this repository passed 42 unit tests and
+then failed against a live server in four separate ways. Every wire-format
+note above was found the same way.
+
+## Licence
+
+Apache-2.0.
