@@ -292,8 +292,11 @@ jobs:
       # headline example, extracted so that a broken one fails here rather
       # than in front of the first person who tries it.
       - run: cargo build --all-targets
+      # Two commands: cargo refuses --lib and --doc together.
       - name: Unit tests
-        run: cargo test --lib --doc
+        run: cargo test --lib
+      - name: Doc tests
+        run: cargo test --doc
       - name: Integration tests against a live kausd
         run: cargo test --test integration
         env:
