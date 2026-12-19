@@ -5,6 +5,12 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { execFile } from 'node:child_process';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 import { KausClient, incr } from '../src/index.js';
 import type { FetchImpl } from '../src/index.js';
 import {
@@ -332,4 +338,40 @@ test('a closed client refuses further calls', async () => {
   const { client } = clientWith([{ status: 200, body: { indices: [] } }]);
   client.close();
   await assert.rejects(() => client.listIndices(), ConnectionError);
+});
+
+// A retry must hold the event loop open until it finishes.
+//
+// This runs in a child process on purpose. Inside the test runner the loop
+// is held open by the runner itself, so an unref'd backoff timer still
+// fires and every in-process test passes -- which is exactly how this
+// shipped. The failure only appears when a Kaus retry is the *only*
+// outstanding work: the process exits, the awaited promise never settles,
+// and the call neither succeeds nor throws. Worse, the exit status is 0,
+// so a script reports success having done nothing.
+test('a retry completes in a process with nothing else to do', async () => {
+  const program = `
+    import { KausClient } from '${pathToFileURL(resolve('dist/src/index.js')).href}';
+    let n = 0;
+    const client = new KausClient({
+      url: 'http://127.0.0.1:1',
+      retries: 2,
+      backoffMs: 120,
+      fetchImpl: async () => {
+        n++;
+        if (n < 3) {
+          return { status: 503, headers: {}, text: '{"error":{"type":"internal","message":"later"}}' };
+        }
+        return { status: 200, headers: {}, text: '[]' };
+      },
+    });
+    await client.listIndices();
+    console.log('ATTEMPTS:' + n);
+  `;
+  const { stdout } = await execFileAsync(process.execPath, ['--input-type=module', '--eval', program]);
+  assert.match(
+    stdout,
+    /ATTEMPTS:3/,
+    'the process exited before the retry finished: an unref\u2019d backoff timer does not hold the loop open',
+  );
 });

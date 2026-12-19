@@ -302,6 +302,22 @@ function describe(e: unknown): string {
   return String(e);
 }
 
+/**
+ * The backoff wait between retries.
+ *
+ * The timer is deliberately **not** `unref`'d. An unref'd timer does not
+ * hold the event loop open, so a process whose only outstanding work is a
+ * Kaus retry exits before the timer fires: the awaited promise never
+ * settles and the call neither succeeds nor throws. A short-lived script, a
+ * lambda or a cron job that meets one 503 would simply stop, mid-call,
+ * silently.
+ *
+ * Holding the loop open is the correct behaviour here, because something is
+ * awaiting the result. The wait is bounded by `maxBackoffMs`, and a caller
+ * who wants a shorter ceiling than the process lifetime should pass an
+ * `AbortSignal` or a timeout rather than have the runtime drop the request
+ * on the floor.
+ */
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms).unref?.());
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
