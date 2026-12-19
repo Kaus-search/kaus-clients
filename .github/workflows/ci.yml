@@ -96,11 +96,26 @@ jobs:
   python:
     name: Python ${{ matrix.python }}
     needs: server
-    runs-on: ubuntu-latest
+    # Per entry, not ubuntu-latest for all: the hosted image moved to Ubuntu
+    # 26.04, which has no 3.9 build in the python-versions manifest, so
+    # ubuntu-latest fails that entry outright. pyproject says >=3.9 and the
+    # classifiers list 3.9, and a support claim nothing runs against is
+    # worse than a pinned runner.
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        include:
+          - python: "3.9"
+            runner: ubuntu-24.04
+          - python: "3.10"
+            runner: ubuntu-latest
+          - python: "3.11"
+            runner: ubuntu-latest
+          - python: "3.12"
+            runner: ubuntu-latest
+          - python: "3.13"
+            runner: ubuntu-latest
     defaults:
       run:
         working-directory: clients/python

@@ -117,7 +117,12 @@ test('integration', { skip: up ? false : `no kausd at ${URL_}` }, async (t) => {
     assert.equal(before.total, 2);
 
     const bumped = await client.counters(index, 'p2', [incr('likes', 100)]);
-    assert.equal(bumped.result, 'updated');
+    // `created`, not `updated`: result describes the counter record, and p2
+    // has no counters until this call makes some. A second bump on the same
+    // document reports `updated`.
+    assert.equal(bumped.result, 'created');
+    const again = await client.counters(index, 'p2', [incr('likes', 0)]);
+    assert.equal(again.result, 'updated');
 
     // No refresh: the counter is read live during scoring.
     const ranked = await client.search(index, {
