@@ -446,3 +446,43 @@ fn the_base_url_loses_a_trailing_slash() {
     let c = Client::builder("http://localhost:9200/").build().unwrap();
     assert_eq!(c.url("/healthz"), "http://localhost:9200/healthz");
 }
+
+#[test]
+fn a_not_leader_409_is_not_a_version_conflict() {
+    use crate::error::Error;
+    // Both are 409. A version conflict means somebody else's write landed
+    // and yours did not, so you re-read and decide again. `not_leader`
+    // means *no* write landed anywhere, so the same request is correct to
+    // send again -- and re-reading would show nothing new. Until the type
+    // was mapped, the status fallback turned it into a VersionConflict
+    // and handed the caller exactly the wrong instruction.
+    let body = r#"{"error":{"type":"not_leader",
+        "message":"this node is no longer the leader of shard `t`. The write was NOT applied"}}"#;
+    match Error::from_response(409, body.to_string(), None) {
+        Error::NotLeader(e) => {
+            assert!(e.reason.contains("NOT applied"), "{e:?}");
+        }
+        other => panic!("not_leader became {other:?}"),
+    }
+
+    let conflict = r#"{"error":{"type":"version_conflict","message":"version 3 != 4"}}"#;
+    assert!(matches!(
+        Error::from_response(409, conflict.to_string(), None),
+        Error::VersionConflict(_)
+    ));
+
+    // And the retry advice differs, which is the whole reason to tell
+    // them apart.
+    assert!(Error::from_response(409, body.to_string(), None).is_retryable());
+    assert!(!Error::from_response(409, conflict.to_string(), None).is_retryable());
+}
+
+#[test]
+fn a_stored_query_404_is_its_own_thing() {
+    use crate::error::Error;
+    let body = r#"{"error":{"type":"query_not_found","message":"no stored query `q`"}}"#;
+    assert!(matches!(
+        Error::from_response(404, body.to_string(), None),
+        Error::QueryNotFound(_)
+    ));
+}

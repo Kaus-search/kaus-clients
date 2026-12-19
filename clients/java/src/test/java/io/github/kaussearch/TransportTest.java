@@ -1,5 +1,7 @@
 package io.github.kaussearch;
 
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -98,6 +100,29 @@ class TransportTest {
             assertEquals("GET", e.method());
             assertEquals("/v1/indices/books", e.path());
         }
+    }
+
+    @Test
+    void notLeaderIsNotAVersionConflict() {
+        // Both are 409s and they call for opposite recoveries. A version
+        // conflict means somebody else's write landed and yours did not:
+        // re-read and decide again. `not_leader` means no write landed at
+        // all, anywhere, so the same write is correct to send to the
+        // current leader -- and re-reading would show nothing new.
+        KausException notLeader = Errors.fromResponse(409, "POST", "/p",
+                "{\"error\":{\"type\":\"not_leader\","
+                        + "\"message\":\"no longer the leader. The write was NOT applied\"}}",
+                0);
+        assertInstanceOf(NotLeaderException.class, notLeader);
+        assertFalse(notLeader instanceof VersionConflictException);
+
+        KausException conflict = Errors.fromResponse(409, "POST", "/p",
+                "{\"error\":{\"type\":\"version_conflict\",\"message\":\"3 != 4\"}}", 0);
+        assertInstanceOf(VersionConflictException.class, conflict);
+        assertFalse(conflict instanceof NotLeaderException);
+
+        assertInstanceOf(QueryNotFoundException.class, Errors.fromResponse(404, "GET", "/p",
+                "{\"error\":{\"type\":\"query_not_found\",\"message\":\"no q\"}}", 0));
     }
 
     @Test

@@ -539,3 +539,35 @@ func TestMgetAndCountersRejectEmptyInput(t *testing.T) {
 		t.Error("Bulk with no ops should fail before sending")
 	}
 }
+
+// Both not_leader and version_conflict are 409s and they call for
+// opposite recoveries, so a client that cannot tell them apart gives the
+// wrong instruction half the time.
+func TestNotLeaderIsNotAVersionConflict(t *testing.T) {
+	notLeader := `{"error":{"type":"not_leader",` +
+		`"message":"no longer the leader of shard ` + "`t`" + `. The write was NOT applied"}}`
+	conflict := `{"error":{"type":"version_conflict","message":"version 3 != 4"}}`
+
+	e1 := errorFromResponse(409, "POST", "/p", notLeader, 0)
+	if !errors.Is(e1, ErrNotLeader) {
+		t.Errorf("not_leader became %v", e1)
+	}
+	if errors.Is(e1, ErrVersionConflict) {
+		// Re-reading the document would show nothing changed, because
+		// nothing was written -- by anyone.
+		t.Error("not_leader must not read as a version conflict")
+	}
+
+	e2 := errorFromResponse(409, "POST", "/p", conflict, 0)
+	if !errors.Is(e2, ErrVersionConflict) {
+		t.Errorf("version_conflict became %v", e2)
+	}
+	if errors.Is(e2, ErrNotLeader) {
+		t.Error("version_conflict must not read as not_leader")
+	}
+
+	e3 := errorFromResponse(404, "GET", "/p", `{"error":{"type":"query_not_found","message":"no q"}}`, 0)
+	if !errors.Is(e3, ErrQueryNotFound) {
+		t.Errorf("query_not_found became %v", e3)
+	}
+}

@@ -16,6 +16,8 @@ export {
   TooCostlyError,
   TooManyRequestsError,
   UnauthenticatedError,
+  NotLeaderError,
+  QueryNotFoundError,
   VersionConflictError,
 } from './errors.js';
 export type { KausErrorType } from './errors.js';

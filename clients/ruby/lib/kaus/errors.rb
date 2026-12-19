@@ -31,6 +31,19 @@ module Kaus
   class DocNotFound < APIError; end
   # +if_version+ did not match, or a create found a document. 409.
   class VersionConflict < APIError; end
+
+  # This node is not the leader of that shard, so the write was not
+  # applied -- here or anywhere. +not_leader+, 409.
+  #
+  # A 409 like VersionConflict, and the opposite situation. A version
+  # conflict means somebody else's write landed and yours did not, so you
+  # re-read and decide again. This means no write landed at all: the
+  # record was discarded by every node. Sending the same write to the
+  # current leader is correct and cannot apply it twice.
+  class NotLeader < APIError; end
+
+  # No such stored query. +query_not_found+, 404.
+  class QueryNotFound < APIError; end
   # The index already exists with a different schema. 409.
   class AlreadyExists < APIError; end
   # The request itself is wrong. 400, including +schema+, +expr+ and +query+.
@@ -81,6 +94,10 @@ module Kaus
       "index_not_found" => IndexNotFound,
       "doc_not_found" => DocNotFound,
       "version_conflict" => VersionConflict,
+      # Without these two the status fallback calls a 409 AlreadyExists
+      # and a 404 DocNotFound, which is wrong in both cases.
+      "not_leader" => NotLeader,
+      "query_not_found" => QueryNotFound,
       "already_exists" => AlreadyExists,
       "bad_request" => BadRequest,
       "schema" => BadRequest,

@@ -49,6 +49,12 @@ final class Errors {
                     type, message, status, method, path, body, retryAfterMillis);
             case "version_conflict" -> new VersionConflictException(
                     type, message, status, method, path, body, retryAfterMillis);
+            // Without these two the fallback calls a 409 already_exists
+            // and a 404 doc_not_found, which is wrong in both cases.
+            case "not_leader" -> new NotLeaderException(
+                    type, message, status, method, path, body, retryAfterMillis);
+            case "query_not_found" -> new QueryNotFoundException(
+                    type, message, status, method, path, body, retryAfterMillis);
             case "already_exists" -> new AlreadyExistsException(
                     type, message, status, method, path, body, retryAfterMillis);
             case "bad_request", "schema", "expr", "query" -> new BadRequestException(

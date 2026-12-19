@@ -20,6 +20,18 @@ pub enum Error {
     VersionConflict(ApiError),
     /// The thing you tried to create is already there.
     AlreadyExists(ApiError),
+    /// This node is not the leader of that shard, so the write was not
+    /// applied -- here or anywhere.
+    ///
+    /// A 409 like [`Error::VersionConflict`], and the opposite situation.
+    /// A version conflict means somebody else's write landed and yours did
+    /// not, so you re-read and decide again. This means *no* write landed:
+    /// the record was discarded by every node. Retrying the same write
+    /// against the current leader is correct and safe, and re-reading
+    /// first would show you nothing new.
+    NotLeader(ApiError),
+    /// The stored query does not exist.
+    QueryNotFound(ApiError),
     /// The request was malformed. Retrying will not help.
     BadRequest(ApiError),
     /// No credentials, or they were not accepted.
@@ -111,6 +123,8 @@ impl fmt::Display for Error {
             Error::DocNotFound(e) => write!(f, "document not found: {e}"),
             Error::VersionConflict(e) => write!(f, "version conflict: {e}"),
             Error::AlreadyExists(e) => write!(f, "already exists: {e}"),
+            Error::NotLeader(e) => write!(f, "not the leader: {e}"),
+            Error::QueryNotFound(e) => write!(f, "stored query not found: {e}"),
             Error::BadRequest(e) => write!(f, "bad request: {e}"),
             Error::Unauthenticated(e) => write!(f, "unauthenticated: {e}"),
             Error::Forbidden(e) => write!(f, "forbidden: {e}"),
@@ -157,6 +171,8 @@ impl Error {
             | Error::DocNotFound(e)
             | Error::VersionConflict(e)
             | Error::AlreadyExists(e)
+            | Error::NotLeader(e)
+            | Error::QueryNotFound(e)
             | Error::BadRequest(e)
             | Error::Unauthenticated(e)
             | Error::Forbidden(e)
@@ -179,12 +195,19 @@ impl Error {
     /// A 400 is not retryable however many times you send it; a 503 is. The
     /// client already retries these itself, so this is for callers building
     /// their own policy on top.
+    ///
+    /// [`Error::NotLeader`] counts, and is the only 409 that does: the
+    /// server states that the write reached no node, so sending it again
+    /// cannot apply it twice. A [`Error::VersionConflict`] is the opposite
+    /// and is deliberately excluded -- retrying one blindly overwrites
+    /// whatever the other writer put there.
     pub fn is_retryable(&self) -> bool {
         matches!(
             self,
             Error::Connection(_)
                 | Error::ServerTimeout(_)
                 | Error::ServerError(_)
+                | Error::NotLeader(_)
                 | Error::TooManyRequests { .. }
         )
     }
@@ -224,6 +247,11 @@ impl Error {
             "index_not_found" => return Error::IndexNotFound(api),
             "document_not_found" | "doc_not_found" => return Error::DocNotFound(api),
             "version_conflict" => return Error::VersionConflict(api),
+            // Both of these are 409s, so the status fallback below would
+            // call them version conflicts and send the caller off to
+            // re-read a document that nobody changed.
+            "not_leader" => return Error::NotLeader(api),
+            "query_not_found" => return Error::QueryNotFound(api),
             "already_exists" | "index_already_exists" => return Error::AlreadyExists(api),
             "too_costly" | "cost_limit_exceeded" => return Error::TooCostly(api),
             _ => {}

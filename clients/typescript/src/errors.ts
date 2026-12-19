@@ -12,6 +12,8 @@ export type KausErrorType =
   | 'index_not_found'
   | 'doc_not_found'
   | 'version_conflict'
+  | 'not_leader'
+  | 'query_not_found'
   | 'already_exists'
   | 'bad_request'
   | 'schema'
@@ -69,6 +71,19 @@ export class DocNotFoundError extends KausApiError {}
 export class VersionConflictError extends KausApiError {}
 /** The index already exists with a different schema. `already_exists`, 409. */
 export class AlreadyExistsError extends KausApiError {}
+/**
+ * This node is not the leader of that shard, so the write was not
+ * applied — here or anywhere. `not_leader`, 409.
+ *
+ * A 409 like {@link VersionConflictError}, and the opposite situation. A
+ * version conflict means somebody else's write landed and yours did not,
+ * so you re-read and decide again. This means *no* write landed: the
+ * record was discarded by every node. Sending the same write to the
+ * current leader is correct and cannot apply it twice.
+ */
+export class NotLeaderError extends KausApiError {}
+/** No such stored query. `query_not_found`, 404. */
+export class QueryNotFoundError extends KausApiError {}
 /** The request itself is wrong. 400, including `schema`, `expr` and `query`. */
 export class BadRequestError extends KausApiError {}
 /** Missing or unusable credentials. 401. */
@@ -114,6 +129,10 @@ const BY_TYPE: Record<string, typeof KausApiError> = {
   index_not_found: IndexNotFoundError,
   doc_not_found: DocNotFoundError,
   version_conflict: VersionConflictError,
+  // Without these two the status fallback calls a 409 already_exists and
+  // a 404 not_found, which is wrong in both cases.
+  not_leader: NotLeaderError,
+  query_not_found: QueryNotFoundError,
   already_exists: AlreadyExistsError,
   bad_request: BadRequestError,
   schema: BadRequestError,

@@ -17,6 +17,8 @@ __all__ = [
     "ConnectionFailed",
     "IndexNotFound",
     "DocNotFound",
+    "NotLeader",
+    "QueryNotFound",
     "VersionConflict",
     "AlreadyExists",
     "BadRequest",
@@ -74,6 +76,21 @@ class AlreadyExists(KausAPIError):
     """The index already exists with a different schema. 409."""
 
 
+class NotLeader(KausAPIError):
+    """This node is not the leader of that shard, so the write was not applied.
+
+    A 409 like :class:`VersionConflict`, and the opposite situation. A
+    version conflict means somebody else's write landed and yours did
+    not, so you re-read and decide again. This means *no* write landed:
+    the record was discarded by every node. Sending the same write to the
+    current leader is correct and cannot apply it twice.
+    """
+
+
+class QueryNotFound(KausAPIError):
+    """No such stored query. ``query_not_found``, 404."""
+
+
 class BadRequest(KausAPIError):
     """The request itself is wrong. 400, including ``schema``, ``expr`` and ``query``."""
 
@@ -127,6 +144,10 @@ _BY_TYPE: dict[str, type[KausAPIError]] = {
     "index_not_found": IndexNotFound,
     "doc_not_found": DocNotFound,
     "version_conflict": VersionConflict,
+    # Without these two the status fallback calls a 409 AlreadyExists and
+    # a 404 DocNotFound, which is wrong in both cases.
+    "not_leader": NotLeader,
+    "query_not_found": QueryNotFound,
     "already_exists": AlreadyExists,
     "bad_request": BadRequest,
     "schema": BadRequest,

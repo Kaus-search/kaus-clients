@@ -17,11 +17,14 @@ from kaus_client import (
     Forbidden,
     IndexNotFound,
     KausAPIError,
+    NotLeader,
+    QueryNotFound,
     RetryPolicy,
     TooManyRequests,
     VersionConflict,
     incr,
 )
+from kaus_client.errors import error_from_response
 
 
 class Recorder:
@@ -336,3 +339,37 @@ async def test_async_scan_follows_the_cursor():
     async with AsyncClient("http://kaus.invalid:8080", transport=rec.asyncs()) as kaus:
         got = [hit["id"] async for hit in kaus.scan("posts", page_size=1)]
     assert got == ["a"]
+
+
+def _mk(status: int, body: dict[str, Any]) -> KausAPIError:
+    return error_from_response(
+        status=status, method="POST", path="/p", text=json.dumps(body)
+    )
+
+
+def test_not_leader_is_not_a_version_conflict():
+    """Both are 409s and they call for opposite recoveries.
+
+    A version conflict means somebody else's write landed and yours did
+    not: re-read and decide again. ``not_leader`` means no write landed
+    at all, anywhere, so the same write is correct to send to the current
+    leader -- and re-reading would show nothing new.
+    """
+    not_leader = {
+        "error": {
+            "type": "not_leader",
+            "message": "no longer the leader of shard `t`. The write was NOT applied",
+        }
+    }
+    conflict = {"error": {"type": "version_conflict", "message": "version 3 != 4"}}
+
+    e1 = _mk(409, not_leader)
+    assert isinstance(e1, NotLeader)
+    assert not isinstance(e1, VersionConflict)
+
+    e2 = _mk(409, conflict)
+    assert isinstance(e2, VersionConflict)
+    assert not isinstance(e2, NotLeader)
+
+    e3 = _mk(404, {"error": {"type": "query_not_found", "message": "no q"}})
+    assert isinstance(e3, QueryNotFound)

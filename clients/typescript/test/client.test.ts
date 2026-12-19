@@ -16,7 +16,10 @@ import type { FetchImpl } from '../src/index.js';
 import {
   ConnectionError,
   DocNotFoundError,
+  errorFromResponse,
   IndexNotFoundError,
+  NotLeaderError,
+  QueryNotFoundError,
   TooManyRequestsError,
   VersionConflictError,
 } from '../src/errors.js';
@@ -374,4 +377,29 @@ test('a retry completes in a process with nothing else to do', async () => {
     /ATTEMPTS:3/,
     'the process exited before the retry finished: an unref\u2019d backoff timer does not hold the loop open',
   );
+});
+
+test('not_leader is not a version conflict', () => {
+  // Both are 409s and they call for opposite recoveries. A version
+  // conflict means somebody else's write landed and yours did not:
+  // re-read and decide again. `not_leader` means no write landed at all,
+  // anywhere, so the same write is correct to send to the current leader
+  // — and re-reading would show nothing new.
+  const mk = (status: number, type: string, message: string) =>
+    errorFromResponse({
+      status,
+      method: 'POST',
+      path: '/p',
+      text: JSON.stringify({ error: { type, message } }),
+    });
+
+  const notLeader = mk(409, 'not_leader', 'no longer the leader. The write was NOT applied');
+  assert.ok(notLeader instanceof NotLeaderError);
+  assert.ok(!(notLeader instanceof VersionConflictError));
+
+  const conflict = mk(409, 'version_conflict', 'version 3 != 4');
+  assert.ok(conflict instanceof VersionConflictError);
+  assert.ok(!(conflict instanceof NotLeaderError));
+
+  assert.ok(mk(404, 'query_not_found', 'no q') instanceof QueryNotFoundError);
 });

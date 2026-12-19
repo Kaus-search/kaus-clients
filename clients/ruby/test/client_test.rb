@@ -222,4 +222,27 @@ class ClientTest < Minitest::Test
     kaus, = client_with([answer(200, { "hits" => [{ "id" => "a" }] })])
     assert_kind_of Enumerator, kaus.scan("posts")
   end
+
+  def test_not_leader_is_not_a_version_conflict
+    # Both are 409s and they call for opposite recoveries. A version
+    # conflict means somebody else's write landed and yours did not:
+    # re-read and decide again. not_leader means no write landed at all,
+    # anywhere, so the same write is correct to send to the current
+    # leader -- and re-reading would show nothing new.
+    mk = lambda do |status, type, message|
+      Kaus::Errors.from_response(status: status, method: "POST", path: "/p",
+                                 text: JSON.generate({ "error" => { "type" => type,
+                                                                    "message" => message } }))
+    end
+
+    not_leader = mk.call(409, "not_leader", "no longer the leader. The write was NOT applied")
+    assert_kind_of Kaus::NotLeader, not_leader
+    refute_kind_of Kaus::VersionConflict, not_leader
+
+    conflict = mk.call(409, "version_conflict", "version 3 != 4")
+    assert_kind_of Kaus::VersionConflict, conflict
+    refute_kind_of Kaus::NotLeader, conflict
+
+    assert_kind_of Kaus::QueryNotFound, mk.call(404, "query_not_found", "no q")
+  end
 end

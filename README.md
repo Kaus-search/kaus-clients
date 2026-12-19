@@ -223,6 +223,19 @@ That is now in all six too, with a test in each that searches for all
 three words of a synonym group and checks a plain field alongside, so a
 group that quietly did nothing would fail.
 
+The last one is the worst of them, and it is about errors rather than
+requests. `not_leader` and `version_conflict` are both 409s, and they
+call for opposite recoveries. A version conflict means somebody else's
+write landed and yours did not, so you re-read and decide again.
+`not_leader` means *no* write landed — the record was discarded by every
+node — so the same write is correct to send to the current leader, and
+re-reading would show you nothing. No client had a type for `not_leader`.
+In Rust it fell through to the status fallback and arrived as a
+`VersionConflict`, whose own documentation tells you to re-read and
+retry: the wrong instruction, in the client's own words, for a write that
+definitely did not happen. All six now tell them apart, each with a test
+asserting that neither is the other.
+
 The matching rule: **a method with no integration test is a method that does
 not work.** Not "might not" — the ones listed above did not, for their whole
 existence, in a repository whose unit suites were green throughout.

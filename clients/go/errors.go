@@ -58,6 +58,17 @@ var (
 	ErrVersionConflict = sentinel("version conflict")
 	// ErrAlreadyExists: the index already exists with a different schema. 409.
 	ErrAlreadyExists = sentinel("already exists")
+	// ErrNotLeader: this node is not the leader of that shard, so the write
+	// was not applied -- here or anywhere. not_leader, 409.
+	//
+	// A 409 like ErrVersionConflict, and the opposite situation. A version
+	// conflict means somebody else's write landed and yours did not, so you
+	// re-read and decide again. This means no write landed at all: the
+	// record was discarded by every node. Sending the same write to the
+	// current leader is correct and cannot apply it twice.
+	ErrNotLeader = sentinel("not the leader")
+	// ErrQueryNotFound: no such stored query. query_not_found, 404.
+	ErrQueryNotFound = sentinel("stored query not found")
 	// ErrBadRequest: the request itself is wrong. 400, including schema, expr and query.
 	ErrBadRequest = sentinel("bad request")
 	// ErrUnauthenticated: missing or unusable credentials. 401.
@@ -103,9 +114,13 @@ func (e *ConnectionError) Unwrap() error { return ErrConnectionFailed }
 func (e *ConnectionError) Cause() error { return e.Err }
 
 var byType = map[string]error{
-	"index_not_found":   ErrIndexNotFound,
-	"doc_not_found":     ErrDocNotFound,
-	"version_conflict":  ErrVersionConflict,
+	"index_not_found":  ErrIndexNotFound,
+	"doc_not_found":    ErrDocNotFound,
+	"version_conflict": ErrVersionConflict,
+	// Both of these would otherwise fall to the status fallback, which
+	// calls a 409 ErrAlreadyExists and a 404 ErrDocNotFound.
+	"not_leader":        ErrNotLeader,
+	"query_not_found":   ErrQueryNotFound,
 	"already_exists":    ErrAlreadyExists,
 	"bad_request":       ErrBadRequest,
 	"schema":            ErrBadRequest,
