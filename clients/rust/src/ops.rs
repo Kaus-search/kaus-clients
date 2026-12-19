@@ -95,10 +95,32 @@ impl UpdateOp {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CounterOp {
-    Set { name: String, value: f64 },
-    Incr { name: String, by: f64 },
-    AddToSet { name: String, values: Vec<i64> },
-    RemoveFromSet { name: String, values: Vec<i64> },
+    Set {
+        name: String,
+        value: f64,
+    },
+    Incr {
+        name: String,
+        by: f64,
+    },
+    AddToSet {
+        name: String,
+        values: Vec<i64>,
+    },
+    RemoveFromSet {
+        name: String,
+        values: Vec<i64>,
+    },
+    /// Bound a set counter's size, dropping its oldest entries.
+    ///
+    /// `max` is a count, not a value: `trim_set("seen", 100)` keeps the
+    /// hundred most recent ids. Without it a set counter grows without
+    /// limit, and the growth is in the counter column, which is read on
+    /// every scoring pass.
+    TrimSet {
+        name: String,
+        max: usize,
+    },
 }
 
 impl CounterOp {
@@ -124,6 +146,12 @@ impl CounterOp {
         CounterOp::RemoveFromSet {
             name: name.into(),
             values,
+        }
+    }
+    pub fn trim_set(name: impl Into<String>, max: usize) -> CounterOp {
+        CounterOp::TrimSet {
+            name: name.into(),
+            max,
         }
     }
 }
@@ -169,9 +197,17 @@ pub enum BulkOp {
     DeleteByQuery {
         query: crate::query::Query,
     },
+    /// A document-store write, outside the inverted index.
+    ///
+    /// The payload key is `value`, not `doc`. `index` is the variant that
+    /// takes a `doc`, and the two sit next to each other in this enum; this
+    /// one shipped as `doc` and so every `doc_put` it ever sent was refused
+    /// with *missing field `value`*.
     DocPut {
         id: String,
-        doc: Value,
+        value: Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        if_version: Option<u64>,
     },
     DocDelete {
         id: String,
@@ -197,5 +233,42 @@ impl BulkOp {
     }
     pub fn counters(id: impl Into<String>, ops: Vec<CounterOp>) -> BulkOp {
         BulkOp::Counters { id: id.into(), ops }
+    }
+    /// Index a document only if the stored version is exactly `if_version`.
+    /// `0` requires that it not exist yet.
+    pub fn index_if(doc: impl Serialize, if_version: u64) -> BulkOp {
+        BulkOp::Index {
+            doc: serde_json::to_value(doc).unwrap_or(Value::Null),
+            if_version: Some(if_version),
+        }
+    }
+    /// Update, creating the document from `upsert` when it is missing.
+    pub fn upsert(id: impl Into<String>, ops: Vec<UpdateOp>, upsert: impl Serialize) -> BulkOp {
+        BulkOp::Update {
+            id: id.into(),
+            ops,
+            upsert: Some(serde_json::to_value(upsert).unwrap_or(Value::Null)),
+        }
+    }
+    pub fn delete_by_query(query: crate::query::Query) -> BulkOp {
+        BulkOp::DeleteByQuery { query }
+    }
+    /// Write to the document store, outside the inverted index.
+    pub fn doc_put(id: impl Into<String>, value: impl Serialize) -> BulkOp {
+        BulkOp::DocPut {
+            id: id.into(),
+            value: serde_json::to_value(value).unwrap_or(Value::Null),
+            if_version: None,
+        }
+    }
+    pub fn doc_put_if(id: impl Into<String>, value: impl Serialize, if_version: u64) -> BulkOp {
+        BulkOp::DocPut {
+            id: id.into(),
+            value: serde_json::to_value(value).unwrap_or(Value::Null),
+            if_version: Some(if_version),
+        }
+    }
+    pub fn doc_delete(id: impl Into<String>) -> BulkOp {
+        BulkOp::DocDelete { id: id.into() }
     }
 }

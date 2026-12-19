@@ -336,3 +336,107 @@ test('integration', { skip: up ? false : `no kausd at ${URL_}` }, async (t) => {
     assert.ok(out.snapshot.length > 0);
   });
 });
+
+/**
+ * The parts of the wire format this client's types could not express.
+ *
+ * `Query` and `Aggregation` are closed discriminated unions, so a missing
+ * variant is not an inconvenience you work around with an extra object
+ * key — it is a feature of the server that no amount of correct TypeScript
+ * can reach. Vector search was unreachable from this client entirely: no
+ * `knn` to ask with and no `dense_vector` to declare.
+ */
+test('vectors and the rest of the aggregations', { skip: up ? false : `no kausd at ${URL_}` }, async (t) => {
+  const client = new KausClient({ url: URL_, maxSockets: 4 });
+
+  await t.test('a dense_vector field round trips through knn', async () => {
+    const index = `ts_vec_${Date.now()}`;
+    await client.createIndex(index, {
+      id_field: 'id',
+      fields: [
+        { name: 'id', type: 'keyword' },
+        // `fast` is required, not optional: the vectors are read per
+        // candidate document while scoring. `multi` must stay off.
+        { name: 'embedding', type: 'dense_vector', dims: 3, similarity: 'cosine', fast: true },
+      ],
+    });
+    try {
+      await client.bulk(
+        index,
+        [
+          { op: 'index', doc: { id: 'near', embedding: [1, 0, 0] } },
+          { op: 'index', doc: { id: 'far', embedding: [0, 0, 1] } },
+        ],
+        { refresh: true },
+      );
+      const res = await client.search(index, {
+        query: { type: 'knn', field: 'embedding', vector: [1, 0, 0], k: 2 },
+      });
+      assert.equal(res.hits.length, 2);
+      assert.equal(res.hits[0].id, 'near', 'knn put the far vector first');
+    } finally {
+      await client.deleteIndex(index);
+    }
+  });
+
+  await t.test('percentiles, date_histogram, filters and top_hits', async () => {
+    const index = `ts_aggs_${Date.now()}`;
+    await client.createIndex(index, {
+      id_field: 'id',
+      fields: [
+        { name: 'id', type: 'keyword' },
+        { name: 'topic', type: 'keyword', fast: true },
+        { name: 'score', type: 'i64', fast: true },
+        { name: 'at', type: 'date', fast: true },
+      ],
+    });
+    try {
+      await client.bulk(
+        index,
+        [1, 2, 3, 4, 5, 6].map((n) => ({
+          op: 'index' as const,
+          doc: {
+            id: `d${n}`,
+            topic: n % 2 === 0 ? 'even' : 'odd',
+            score: n * 10,
+            at: 1_700_000_000_000 + n * 86_400_000,
+          },
+        })),
+        { refresh: true },
+      );
+
+      const res = await client.search(index, {
+        query: { type: 'match_all' },
+        size: 0,
+        aggs: {
+          spread: { type: 'percentiles', field: 'score', percents: [50, 90] },
+          daily: { type: 'date_histogram', field: 'at', interval_ms: 86_400_000 },
+          split: {
+            type: 'filters',
+            buckets: [
+              { key: 'low', query: { type: 'range', field: 'score', lte: 30 } },
+              { key: 'high', query: { type: 'range', field: 'score', gt: 30 } },
+            ],
+          },
+          // A sub-aggregation on `terms`, which the type also could not say.
+          by_topic: {
+            type: 'terms',
+            field: 'topic',
+            aggs: { best: { type: 'top_hits', size: 2 } },
+          },
+        },
+      });
+
+      // Each one keyed by the name it was asked for, and each one answered:
+      // an aggregation the server did not recognise is simply absent, so
+      // asserting presence is what proves the shape was right.
+      for (const name of ['spread', 'daily', 'split', 'by_topic']) {
+        assert.ok(res.aggs?.[name], `aggregation ${name} came back empty`);
+      }
+    } finally {
+      await client.deleteIndex(index);
+    }
+  });
+
+  client.close();
+});

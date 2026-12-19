@@ -177,8 +177,22 @@ Every client's integration suite skips itself when no server answers, so one
 command works either way. That is also the trap: a suite that silently skipped
 is a suite that proved nothing. Each language's CI job starts a real `kausd`
 before running it, and the clients in this repository have between them shipped
-ten wire-format mistakes that passed their unit tests and failed on first
+fourteen wire-format mistakes that passed their unit tests and failed on first
 contact with a live server.
+
+Four of those came out of one audit, which took every variant of every tagged
+union in the server's source and checked each client for it. What that found
+was not a scatter of typos: it was that a feature no integration test exercises
+does not work, reliably, in whichever client last added it. `doc_put` had the
+wrong payload key in Rust and no constructor at all in Go. `trim_set` was
+missing from a closed Rust enum, so it could not be sent. Vector search was
+unreachable from four of the six clients — no way to declare the field, and in
+TypeScript no way to spell the query either, because `Query` is a closed union.
+None of it was hard to fix. All of it had shipped.
+
+The matching rule: **a method with no integration test is a method that does
+not work.** Not "might not" — the ones listed above did not, for their whole
+existence, in a repository whose unit suites were green throughout.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 

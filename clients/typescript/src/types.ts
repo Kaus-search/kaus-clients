@@ -25,6 +25,8 @@ export type Value =
 
 // --------------------------------------------------------------- schema ---
 
+export type Similarity = 'cosine' | 'dot_product' | 'l2';
+
 export type FieldType =
   | {
       type: 'text';
@@ -46,6 +48,17 @@ export type FieldType =
   | { type: 'bool' }
   /** Epoch milliseconds. */
   | { type: 'date' }
+  | {
+      type: 'dense_vector';
+      /**
+       * Vector length. Every document's vector must have exactly this many
+       * values and so must a query's: a similarity between vectors of
+       * different lengths is a different question, not a weaker answer.
+       */
+      dims: number;
+      /** Defaults to `cosine`, the usual choice for text embeddings. */
+      similarity?: Similarity;
+    }
   /** Stored, not indexed. */
   | { type: 'json' };
 
@@ -59,9 +72,16 @@ export type FieldDef = FieldType & {
    * Columnar fast field. Required to sort on, aggregate on, or read inside a
    * ranking expression. Defaults to false — a field you plan to rank on and
    * forgot to mark `fast` is the most common schema mistake.
+   *
+   * A `dense_vector` must set it: its values are read per candidate document
+   * while scoring, which is what a fast field is, and the server refuses the
+   * mapping without it.
    */
   fast?: boolean;
-  /** May hold several values per document. */
+  /**
+   * May hold several values per document. Without it, indexing an array is a
+   * 400. A `dense_vector` must *not* set it — it already is one.
+   */
   multi?: boolean;
 };
 
@@ -134,6 +154,14 @@ export type Query =
   | { type: 'match_all' }
   | { type: 'match_none' }
   | { type: 'term'; field: string; value: Value }
+  /**
+   * The `k` nearest vectors by the field's similarity.
+   *
+   * The clause matches at most `k` documents, so a `bool` that filters
+   * *after* it can return fewer — filter inside the `bool` alongside it, not
+   * around a `knn` you expected `k` hits from.
+   */
+  | { type: 'knn'; field: string; vector: number[]; k: number }
   | { type: 'terms'; field: string; values: Value[] }
   | {
       type: 'range';
@@ -225,14 +253,77 @@ export interface RangeBucket {
   to?: number;
 }
 
+export interface FilterBucket {
+  key: string;
+  query: Query;
+}
+
 export type Aggregation =
-  | { type: 'terms'; field: string; size?: number }
+  | {
+      type: 'terms';
+      field: string;
+      /** Defaults to 10. */
+      size?: number;
+      /**
+       * Aggregations over the documents in each bucket. Leaving this out —
+       * the usual case — keeps the fast path that counts terms straight off
+       * the column without visiting documents, so the cost of asking for
+       * sub-aggregations is visible in the shape of the request.
+       */
+      aggs?: Record<string, Aggregation>;
+    }
   | { type: 'range'; field: string; ranges: RangeBucket[] }
   /** Exact distinct count: Kaus holds the whole dataset, so it does not estimate. */
   | { type: 'cardinality'; field: string }
   | { type: 'value_count'; field: string }
   | { type: 'stats'; field: string }
-  | { type: 'filter'; query: Query; aggs?: Record<string, Aggregation> };
+  /**
+   * The rank is exact; the value is rounded to the bucket it fell in. The
+   * only approximate aggregation here, because an exact percentile needs
+   * every value kept until the end.
+   */
+  | { type: 'percentiles'; field: string; percents?: number[] }
+  /**
+   * Counts per fixed-width time bucket, keyed by the bucket's start in epoch
+   * milliseconds. Fixed widths only: a calendar month is 28 to 31 days, so a
+   * `calendar_interval` would need a civil calendar and a time zone, and the
+   * server refuses one by name rather than quietly rounding a month to 30
+   * days.
+   */
+  | {
+      type: 'date_histogram';
+      field: string;
+      interval_ms: number;
+      /**
+       * `0` (the default) fills the gaps between the first and last
+       * non-empty bucket, because a chart with a missing Tuesday draws a
+       * line from Monday to Wednesday and hides the outage. `1` returns only
+       * the buckets that hold something.
+       */
+      min_doc_count?: number;
+    }
+  | { type: 'filter'; query: Query; aggs?: Record<string, Aggregation> }
+  /**
+   * Several named `filter` buckets over one pass of the matching documents.
+   * A document may land in more than one: these are independent predicates,
+   * not a partition.
+   */
+  | {
+      type: 'filters';
+      buckets: FilterBucket[];
+      aggs?: Record<string, Aggregation>;
+      /** Answer `buckets` as an array in the order asked for. */
+      anonymous?: boolean;
+    }
+  /**
+   * The best documents in a bucket rather than a number about them: what
+   * "the three newest per category" needs, without N+1 round trips that also
+   * stop seeing the same instant.
+   *
+   * Ordered as a search with no `sort` is — score descending, id breaking
+   * ties. An explicit sort inside `top_hits` is refused rather than ignored.
+   */
+  | { type: 'top_hits'; size?: number };
 
 export interface SearchRequest {
   /** Filled in from the index argument; supplying a different one is an error. */

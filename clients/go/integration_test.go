@@ -49,9 +49,9 @@ func TestRoundTrip(t *testing.T) {
 	if _, err := c.CreateIndex(ctx, index, IndexSchema{
 		IDField: "id",
 		Fields: []FieldDef{
-			{Name: "id", Type: "keyword", Stored: true},
-			{Name: "title", Type: "text", Stored: true},
-			{Name: "topic", Type: "keyword", Stored: true, Fast: true},
+			{Name: "id", Type: "keyword"},
+			{Name: "title", Type: "text"},
+			{Name: "topic", Type: "keyword", Fast: true},
 		},
 		Counters: []CounterDef{{Name: "likes", Type: "i64"}},
 	}); err != nil {
@@ -180,7 +180,7 @@ func TestRealServerErrorsAreTyped(t *testing.T) {
 	index := uniqueIndex(t)
 	if _, err := c.CreateIndex(ctx, index, IndexSchema{
 		IDField: "id",
-		Fields:  []FieldDef{{Name: "id", Type: "keyword", Stored: true}},
+		Fields:  []FieldDef{{Name: "id", Type: "keyword"}},
 	}); err != nil {
 		t.Fatalf("CreateIndex: %v", err)
 	}
@@ -215,5 +215,155 @@ func TestHealthAndMetrics(t *testing.T) {
 	}
 	if len(m) == 0 {
 		t.Error("Metrics returned nothing")
+	}
+}
+
+// The operations this client had no constructor for, and the one it had
+// the wrong payload key for. Every one of these is a per-line failure
+// inside an HTTP 200, so a test that only checks the status code passes
+// while none of them work.
+func TestTheBulkOpsNothingCalled(t *testing.T) {
+	c := itClient(t)
+	ctx := context.Background()
+	index := uniqueIndex(t)
+
+	if _, err := c.CreateIndex(ctx, index, IndexSchema{
+		IDField: "id",
+		Fields: []FieldDef{
+			{Name: "id", Type: "keyword"},
+			{Name: "title", Type: "text"},
+		},
+		Counters: []CounterDef{{Name: "seen", Type: "i64_set"}},
+	}); err != nil {
+		t.Fatalf("CreateIndex: %v", err)
+	}
+	t.Cleanup(func() { _, _ = c.DeleteIndex(context.Background(), index) })
+
+	out, err := c.Bulk(ctx, index, []BulkOp{
+		BulkIndex(map[string]any{"id": "keep", "title": "stays put"}),
+		BulkIndex(map[string]any{"id": "doomed", "title": "deleted by query"}),
+		// doc_put takes "value"; this client sent nothing at all before.
+		BulkDocPut("side1", map[string]any{"note": "beside the index"}),
+		BulkDocPut("side2", map[string]any{"note": "and gone again"}),
+		BulkDocDelete("side2"),
+		BulkCounters("keep", []CounterOp{
+			AddToSet("seen", []int64{1, 2, 3, 4, 5}),
+			TrimSet("seen", 2),
+		}),
+	}, WithRefresh(RefreshTrue))
+	if err != nil {
+		t.Fatalf("Bulk: %v", err)
+	}
+	for _, item := range out.Items {
+		if item.Status >= 300 {
+			t.Errorf("bulk item %d (%s) failed with %d: %v",
+				item.Item, item.Op, item.Status, item.Error)
+		}
+	}
+	if out.Errors {
+		t.Errorf("bulk reported errors: %+v", out.Items)
+	}
+
+	// delete_by_query in its own batch, so the documents above are visible.
+	out, err = c.Bulk(ctx, index, []BulkOp{
+		BulkDeleteByQuery(Query{"type": "match", "field": "title", "text": "deleted"}),
+	}, WithRefresh(RefreshTrue))
+	if err != nil {
+		t.Fatalf("Bulk delete_by_query: %v", err)
+	}
+	if out.Errors {
+		t.Errorf("delete_by_query failed: %+v", out.Items)
+	}
+	n, err := c.Count(ctx, index, Query{"type": "match_all"})
+	if err != nil {
+		t.Fatalf("Count: %v", err)
+	}
+	if n.Count != 1 {
+		t.Errorf("delete_by_query left %d documents, want 1", n.Count)
+	}
+}
+
+// Both default to true server-side and both were sent with omitempty, so
+// neither could be turned off and nothing reported that.
+func TestAFieldCanBeIndexedWithoutBeingStored(t *testing.T) {
+	c := itClient(t)
+	ctx := context.Background()
+	index := uniqueIndex(t)
+
+	if _, err := c.CreateIndex(ctx, index, IndexSchema{
+		IDField: "id",
+		Fields: []FieldDef{
+			{Name: "id", Type: "keyword"},
+			{Name: "body", Type: "text", Stored: Ptr(false)},
+			{Name: "shadow", Type: "i64", Indexed: Ptr(false), Fast: true},
+		},
+	}); err != nil {
+		t.Fatalf("CreateIndex: %v", err)
+	}
+	t.Cleanup(func() { _, _ = c.DeleteIndex(context.Background(), index) })
+
+	if _, err := c.Index(ctx, index, map[string]any{
+		"id": "d1", "body": "findable but not returned", "shadow": 7,
+	}, WithRefresh(RefreshTrue)); err != nil {
+		t.Fatalf("Index: %v", err)
+	}
+
+	res, err := c.Search(ctx, index, SearchRequest{
+		Query: Query{"type": "match", "field": "body", "text": "findable"},
+	})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(res.Hits) != 1 {
+		t.Fatalf("an unstored field stopped being searchable: %d hits", len(res.Hits))
+	}
+	if _, ok := res.Hits[0].Source["body"]; ok {
+		t.Errorf("Stored: Ptr(false) was ignored; source was %v", res.Hits[0].Source)
+	}
+	// Non-vacuity: a stored field is still there.
+	if _, ok := res.Hits[0].Source["id"]; !ok {
+		t.Errorf("a stored field went missing; source was %v", res.Hits[0].Source)
+	}
+}
+
+// Vector search, which this client could not reach at all: no dense_vector
+// field type to declare and no dims to declare it with.
+func TestAVectorFieldRoundTripsThroughKnn(t *testing.T) {
+	c := itClient(t)
+	ctx := context.Background()
+	index := uniqueIndex(t)
+
+	if _, err := c.CreateIndex(ctx, index, IndexSchema{
+		IDField: "id",
+		Fields: []FieldDef{
+			{Name: "id", Type: "keyword"},
+			// Fast is required, not optional: the vectors are read per
+			// candidate document while scoring. Multi must stay off, since
+			// a dense_vector already implies it.
+			{Name: "embedding", Type: "dense_vector", Dims: 3, Similarity: "cosine", Fast: true},
+		},
+	}); err != nil {
+		t.Fatalf("CreateIndex: %v", err)
+	}
+	t.Cleanup(func() { _, _ = c.DeleteIndex(context.Background(), index) })
+
+	if _, err := c.Bulk(ctx, index, []BulkOp{
+		BulkIndex(map[string]any{"id": "near", "embedding": []float64{1, 0, 0}}),
+		BulkIndex(map[string]any{"id": "far", "embedding": []float64{0, 0, 1}}),
+	}, WithRefresh(RefreshTrue)); err != nil {
+		t.Fatalf("Bulk: %v", err)
+	}
+
+	res, err := c.Search(ctx, index, SearchRequest{
+		Query: Query{"type": "knn", "field": "embedding", "vector": []float64{1, 0, 0}, "k": 2},
+	})
+	if err != nil {
+		t.Fatalf("knn search: %v", err)
+	}
+	if len(res.Hits) != 2 {
+		t.Fatalf("knn returned %d hits, want 2", len(res.Hits))
+	}
+	if res.Hits[0].ID != "near" {
+		t.Errorf("knn put %q first, want \"near\"", res.Hits[0].ID)
 	}
 }

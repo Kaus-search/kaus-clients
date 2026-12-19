@@ -143,8 +143,9 @@ func (c *Client) Delete(ctx context.Context, index, id string, opts ...WriteOpti
 //
 // The native bulk body is one tagged JSON object per line --
 // {"op":"index",...} -- not the Elasticsearch action/source pair. Build
-// them with BulkIndex, BulkUpdate, BulkDelete and BulkCounters rather than
-// by hand, so the tag cannot be wrong.
+// them with the BulkXxx constructors below rather than by hand, so the tag
+// cannot be wrong. There is one per server-side operation; if you cannot
+// find the one you want, it is the operation that is missing, not you.
 type BulkOp map[string]any
 
 // BulkIndex indexes a full document, replacing any existing one with the
@@ -179,6 +180,34 @@ func BulkDelete(id string) BulkOp {
 // with no reindex.
 func BulkCounters(id string, ops []CounterOp) BulkOp {
 	return BulkOp{"op": "counters", "id": id, "ops": ops}
+}
+
+// BulkDeleteByQuery removes every document the query matches. Used for
+// retention: one line here replaces a search-then-delete loop that races
+// against concurrent writes.
+func BulkDeleteByQuery(query Query) BulkOp {
+	return BulkOp{"op": "delete_by_query", "query": query}
+}
+
+// BulkDocPut writes to the document store, outside the inverted index: a
+// body you want to read back by id without paying to index it.
+//
+// The payload key is "value", not "doc". BulkIndex is the one that takes a
+// "doc", and sending that key here is a per-line failure in a response that
+// still returns HTTP 200.
+func BulkDocPut(id string, value any) BulkOp {
+	return BulkOp{"op": "doc_put", "id": id, "value": value}
+}
+
+// BulkDocPutIf is BulkDocPut with a compare-and-set. version 0 requires
+// creation.
+func BulkDocPutIf(id string, value any, version int64) BulkOp {
+	return BulkOp{"op": "doc_put", "id": id, "value": value, "if_version": version}
+}
+
+// BulkDocDelete removes a document-store record.
+func BulkDocDelete(id string) BulkOp {
+	return BulkOp{"op": "doc_delete", "id": id}
 }
 
 // Bulk sends many operations in one request, as newline-delimited JSON.

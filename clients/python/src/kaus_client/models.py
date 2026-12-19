@@ -87,17 +87,45 @@ Refresh = Union[bool, Literal["wait_for"]]
 
 class FieldDef(TypedDict, total=False):
     name: str
-    type: Literal["text", "keyword", "i64", "u64", "f64", "bool", "date", "json"]
+    type: Literal[
+        "text",
+        "keyword",
+        "i64",
+        "u64",
+        "f64",
+        "bool",
+        "date",
+        "json",
+        "dense_vector",
+    ]
     analyzer: str
     search_as_you_type: bool
     positions: bool
     lowercase: bool
+    #: Returned in a hit's ``source``. Defaults to True.
+    #:
+    #: ``False`` keeps the field searchable and keeps it out of every
+    #: response. It does not survive ``_update``: a partial update rebuilds
+    #: the document from what the index stores, so an unstored field is not
+    #: there to be rebuilt.
     stored: bool
+    #: Searchable. Defaults to True. ``False`` with ``fast`` gives a column
+    #: you can sort, aggregate and rank on without paying to index it.
     indexed: bool
     #: Columnar fast field. Required to sort on, aggregate on, or read inside a
     #: ranking expression. Defaults to False.
+    #:
+    #: A ``dense_vector`` must set it: its values are read per candidate
+    #: document while scoring, which is what a fast field is.
     fast: bool
+    #: May hold several values per document. Without it, indexing an array is
+    #: a 400. A ``dense_vector`` must *not* set it -- it already is one.
     multi: bool
+    #: Vector length, for a ``dense_vector``. Required there, and a query
+    #: vector of a different length is refused rather than scored.
+    dims: int
+    #: ``cosine`` (the default), ``dot_product`` or ``l2``.
+    similarity: Literal["cosine", "dot_product", "l2"]
 
 
 class CounterDef(TypedDict, total=False):
@@ -308,7 +336,12 @@ def field(
     """A field definition.
 
     ``extra`` carries the per-type options: ``analyzer``,
-    ``search_as_you_type`` and ``positions`` for text, ``lowercase`` for keyword.
+    ``search_as_you_type`` and ``positions`` for text, ``lowercase`` for
+    keyword, ``dims`` and ``similarity`` for ``dense_vector``.
+
+    A ``dense_vector`` must also be ``fast=True`` -- its values are read per
+    candidate document while scoring -- and must not set ``multi``, which it
+    already implies.
     """
     out: dict[str, Any] = {
         "name": name,

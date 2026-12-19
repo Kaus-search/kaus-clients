@@ -28,10 +28,10 @@ async fn fresh(client: &Client, name: &str) {
                 name,
                 "id",
                 vec![
-                    Field::new("id", "keyword").stored(),
-                    Field::new("title", "text").stored(),
-                    Field::new("year", "i64").stored().fast(),
-                    Field::new("tags", "keyword").stored().fast().multi(),
+                    Field::new("id", "keyword"),
+                    Field::new("title", "text"),
+                    Field::new("year", "i64").fast(),
+                    Field::new("tags", "keyword").fast().multi(),
                 ],
             )
             .counter(CounterDef::new("likes", "i64")),
@@ -339,6 +339,166 @@ live!(
             .expect("get with a slash in the id");
         assert!(got.found, "an id containing a slash did not come back");
         assert_eq!(got.id, "a/b c");
+        c.delete_index(idx).await.expect("drop index");
+    }
+);
+
+live!(a_doc_put_uses_value_not_doc, |c: Client| async move {
+    // This shipped as `doc`, because the variant next to it takes a
+    // `doc` and nothing here ever sent one. The server answers 200 for
+    // the bulk request either way; the failure is per line.
+    let idx = "rs_docput";
+    fresh(&c, idx).await;
+    let out = c
+        .bulk_with(
+            idx,
+            vec![
+                BulkOp::doc_put("side1", json!({"note": "beside the index"})),
+                BulkOp::doc_put("side2", json!({"note": "and gone again"})),
+                BulkOp::doc_delete("side2"),
+            ],
+            &WriteOptions::refresh(),
+        )
+        .await
+        .expect("bulk");
+    for item in &out.items {
+        assert!(
+            item.error.is_none() && item.status < 300,
+            "doc-store line {} failed with {}: {:?}",
+            item.item,
+            item.status,
+            item.error
+        );
+    }
+    assert!(!out.errors, "bulk reported errors: {out:?}");
+    c.delete_index(idx).await.expect("drop index");
+});
+
+live!(a_set_counter_can_be_trimmed, |c: Client| async move {
+    // CounterOp is a closed enum, so a missing variant is not an
+    // inconvenience: trim_set was unreachable from this client.
+    let idx = "rs_trimset";
+    let _ = c.delete_index(idx).await;
+    c.create_index(
+        idx,
+        IndexSchema::new(
+            idx,
+            "id",
+            vec![Field::new("id", "keyword"), Field::new("title", "text")],
+        )
+        .counter(CounterDef::new("seen", "i64_set")),
+    )
+    .await
+    .expect("create index");
+    c.index_with(
+        idx,
+        json!({"id": "p1", "title": "trimmed"}),
+        &WriteOptions::refresh(),
+    )
+    .await
+    .expect("index");
+    c.counters_with(
+        idx,
+        "p1",
+        vec![
+            CounterOp::add_to_set("seen", vec![1, 2, 3, 4, 5]),
+            CounterOp::trim_set("seen", 2),
+        ],
+        &WriteOptions::refresh(),
+    )
+    .await
+    .expect("trim_set must be accepted");
+    c.delete_index(idx).await.expect("drop index");
+});
+
+live!(
+    a_field_can_be_indexed_without_being_stored,
+    |c: Client| async move {
+        // Both default to true server-side, and both were skipped when
+        // false, so neither could be turned off and `.stored()` did
+        // nothing at all. `body` is indexed and searchable but absent from
+        // the hit; `shadow` is the reverse.
+        let idx = "rs_storedflags";
+        let _ = c.delete_index(idx).await;
+        c.create_index(
+            idx,
+            IndexSchema::new(
+                idx,
+                "id",
+                vec![
+                    Field::new("id", "keyword"),
+                    Field::new("body", "text").stored(false),
+                    Field::new("shadow", "i64").indexed(false).fast(),
+                ],
+            ),
+        )
+        .await
+        .expect("create index");
+        c.index_with(
+            idx,
+            json!({"id": "d1", "body": "findable but not returned", "shadow": 7}),
+            &WriteOptions::refresh(),
+        )
+        .await
+        .expect("index");
+        let hits = c
+            .search(idx, SearchRequest::new(Query::match_("body", "findable")))
+            .await
+            .expect("search");
+        assert_eq!(hits.hits.len(), 1, "an unstored field is still searchable");
+        let src = hits.hits[0].source.clone().unwrap_or(json!({}));
+        assert!(
+            src.get("body").is_none(),
+            "stored(false) was ignored: body came back in {src}"
+        );
+        c.delete_index(idx).await.expect("drop index");
+    }
+);
+
+live!(
+    a_vector_field_round_trips_through_knn,
+    |c: Client| async move {
+        let idx = "rs_vectors";
+        let _ = c.delete_index(idx).await;
+        c.create_index(
+            idx,
+            IndexSchema::new(
+                idx,
+                "id",
+                vec![
+                    Field::new("id", "keyword"),
+                    // A dense vector is implicitly multi; saying so is an error.
+                    // `fast` is required, not optional: the vectors are read
+                    // per candidate document while scoring, which is what a
+                    // fast field is. The server refuses the mapping without it.
+                    Field::new("embedding", "dense_vector")
+                        .dims(3)
+                        .similarity("cosine")
+                        .fast(),
+                ],
+            ),
+        )
+        .await
+        .expect("create index");
+        c.bulk_with(
+            idx,
+            vec![
+                BulkOp::index(json!({"id": "near", "embedding": [1.0, 0.0, 0.0]})),
+                BulkOp::index(json!({"id": "far", "embedding": [0.0, 0.0, 1.0]})),
+            ],
+            &WriteOptions::refresh(),
+        )
+        .await
+        .expect("bulk");
+        let hits = c
+            .search(
+                idx,
+                SearchRequest::new(Query::knn("embedding", vec![1.0, 0.0, 0.0], 2)),
+            )
+            .await
+            .expect("knn search");
+        assert_eq!(hits.hits.len(), 2, "knn returned {:?}", hits.hits);
+        assert_eq!(hits.hits[0].id, "near", "knn put the far vector first");
         c.delete_index(idx).await.expect("drop index");
     }
 );

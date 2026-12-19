@@ -13,9 +13,9 @@
 //!             "books",
 //!             "id",
 //!             vec![
-//!                 Field::new("id", "keyword").stored(),
-//!                 Field::new("title", "text").stored(),
-//!                 Field::new("year", "i64").stored().fast(),
+//!                 Field::new("id", "keyword"),
+//!                 Field::new("title", "text"),
+//!                 Field::new("year", "i64").fast(),
 //!             ],
 //!         ),
 //!     )

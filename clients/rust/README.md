@@ -27,10 +27,10 @@ async fn main() -> kaus_client::Result<()> {
             "books",
             "id",
             vec![
-                Field::new("id", "keyword").stored(),
-                Field::new("title", "text").stored(),
-                Field::new("year", "i64").stored().fast(),
-                Field::new("tags", "keyword").stored().fast().multi(),
+                Field::new("id", "keyword"),
+                Field::new("title", "text"),
+                Field::new("year", "i64").fast(),
+                Field::new("tags", "keyword").fast().multi(),
             ],
         ),
     )
@@ -105,7 +105,7 @@ gives you ascending results, a 200, and no warning anywhere.
 
 ```rust
 # use kaus_client::{CounterDef, Field, IndexSchema};
-let schema = IndexSchema::new("posts", "id", vec![Field::new("id", "keyword").stored()])
+let schema = IndexSchema::new("posts", "id", vec![Field::new("id", "keyword")])
     .counter(CounterDef::new("likes", "i64"));
 ```
 
@@ -114,6 +114,27 @@ Incrementing an undeclared counter is a 400 `unknown counter`.
 **The stored document comes back as `source`.** `hit.source`, not
 `hit.doc` — a client that reads the wrong one gets `None` everywhere and
 no error at all.
+
+**`stored` and `indexed` default to true, so only `false` is worth
+sending.** Both are `Option<bool>` for that reason, and `Field::new` leaves
+them unset. `.stored(false)` keeps a field searchable and out of every
+response; `.indexed(false)` with `.fast()` gives a column you can sort,
+aggregate and rank on without paying to index it. An unstored field does not
+survive `_update`, which rebuilds a document from what the index stores.
+
+**A `dense_vector` must be `fast` and must not be `multi`.** Its values are
+read per candidate document while scoring, which is what a fast field is, and
+it already holds many values:
+
+```rust
+# use kaus_client::Field;
+let v = Field::new("embedding", "dense_vector").dims(768).fast();
+```
+
+**`doc_put` carries `value`, not `doc`.** `BulkOp::Index` is the one that
+takes a `doc`; they sit next to each other and this client had them
+swapped, so every `doc_put` it sent was refused with *missing field
+`value`*. Use `BulkOp::doc_put`, which cannot get it wrong.
 
 ## Errors
 

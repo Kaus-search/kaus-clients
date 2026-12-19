@@ -336,3 +336,86 @@ def test_the_escape_hatch_reaches_the_elasticsearch_surface(kaus):
     # `_cat` is plain text, so it needs raw_text rather than raw.
     cat = client.raw_text("GET", "/_cat/health", idempotent=True)
     assert "green" in cat or "yellow" in cat or "red" in cat
+
+
+def test_a_dense_vector_field_round_trips_through_knn():
+    """Vector search, which the typed ``FieldDef`` could not describe.
+
+    ``Query`` here is a plain mapping, so ``knn`` was always *sendable*; it
+    was the schema that could not be written down. ``dense_vector`` was not
+    in the type's ``Literal`` and ``dims`` was not one of its keys, so a
+    project running mypy -- which this client's own CI does -- could not
+    declare the field it needed.
+    """
+    if not _reachable():
+        pytest.skip(f"no kausd at {URL}")
+    index = f"py_vec_{int(time.time() * 1000)}"
+    with Client(URL) as client:
+        client.create_index(
+            index,
+            {
+                "id_field": "id",
+                "fields": [
+                    field("id", "keyword"),
+                    # fast is required, not optional: the vectors are read
+                    # per candidate document while scoring.
+                    field("embedding", "dense_vector", fast=True, dims=3, similarity="cosine"),
+                ],
+            },
+        )
+        try:
+            client.bulk(
+                index,
+                [
+                    {"op": "index", "doc": {"id": "near", "embedding": [1.0, 0.0, 0.0]}},
+                    {"op": "index", "doc": {"id": "far", "embedding": [0.0, 0.0, 1.0]}},
+                ],
+                refresh=True,
+            )
+            out = client.search(
+                index,
+                {"query": {"type": "knn", "field": "embedding", "vector": [1.0, 0.0, 0.0], "k": 2}},
+            )
+            assert len(out["hits"]) == 2
+            assert out["hits"][0]["id"] == "near", "knn put the far vector first"
+        finally:
+            client.delete_index(index)
+
+
+def test_a_field_can_be_indexed_without_being_stored():
+    """``stored=False`` keeps a field searchable and out of the response.
+
+    The server accepted the flag, recorded it in the mapping and returned
+    the field anyway, in every client, because it was never applied on the
+    read path. This is the client-side half of that fix.
+    """
+    if not _reachable():
+        pytest.skip(f"no kausd at {URL}")
+    index = f"py_stored_{int(time.time() * 1000)}"
+    with Client(URL) as client:
+        client.create_index(
+            index,
+            {
+                "id_field": "id",
+                "fields": [
+                    field("id", "keyword"),
+                    field("body", "text", stored=False),
+                ],
+            },
+        )
+        try:
+            client.index_document(
+                index,
+                {"id": "d1", "body": "findable but not returned"},
+                refresh=True,
+            )
+            out = client.search(
+                index,
+                {"query": {"type": "match", "field": "body", "text": "findable"}},
+            )
+            assert len(out["hits"]) == 1, "an unstored field stopped being searchable"
+            source = out["hits"][0]["source"]
+            assert "body" not in source, f"stored=False was ignored: {source}"
+            assert "id" in source, f"a stored field went missing: {source}"
+        finally:
+            client.delete_index(index)

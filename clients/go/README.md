@@ -44,9 +44,9 @@ func main() {
 	_, err = c.CreateIndex(ctx, "posts", kaus.IndexSchema{
 		IDField: "id",
 		Fields: []kaus.FieldDef{
-			{Name: "id", Type: "keyword", Stored: true},
-			{Name: "title", Type: "text", Stored: true},
-			{Name: "topic", Type: "keyword", Stored: true, Fast: true},
+			{Name: "id", Type: "keyword"},
+			{Name: "title", Type: "text"},
+			{Name: "topic", Type: "keyword", Fast: true},
 		},
 		Counters: []kaus.CounterDef{{Name: "likes", Type: "i64"}},
 	})
@@ -241,8 +241,17 @@ Note that the native query DSL is a **tagged union**, not the
 Elasticsearch shape: `{"type": "match", "field": "title", "text": "hobbit"}`
 rather than `{"match": {"title": "hobbit"}}`. The same goes for bulk, where
 each line is one tagged object — `{"op": "index", "doc": {...}}` — rather
-than an action/source pair. The `BulkIndex`, `BulkUpdate`, `BulkDelete` and
-`BulkCounters` helpers build them.
+than an action/source pair. There is one helper per server-side operation —
+`BulkIndex`, `BulkIndexIf`, `BulkUpdate`, `BulkDelete`, `BulkCounters`,
+`BulkDeleteByQuery`, `BulkDocPut`, `BulkDocPutIf` and `BulkDocDelete` — so the
+tag cannot be wrong and nothing is out of reach.
+
+Two of those are worth a word. `BulkDocPut` writes to the document store,
+outside the inverted index, and its payload key is `value`, not the `doc` that
+`BulkIndex` takes; the Rust client got that backwards and every `doc_put` it
+ever sent was refused. `BulkDeleteByQuery` removes everything a query matches
+in one line, instead of a search-then-delete loop that races concurrent
+writes.
 
 ## Tests
 

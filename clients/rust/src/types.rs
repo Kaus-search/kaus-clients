@@ -10,8 +10,23 @@ use std::collections::BTreeMap;
 pub struct Field {
     pub name: String,
     pub r#type: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub stored: bool,
+    /// Returned in a hit's `source`. `None` leaves the server's default,
+    /// which is **true**.
+    ///
+    /// An `Option`, not a `bool`, because the server's default is true and
+    /// `false` is the only value worth sending. As a plain `bool` skipped
+    /// when false this was unsendable in either direction: setting it true
+    /// omitted it and got true anyway, and leaving it false also omitted it
+    /// and still got true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stored: Option<bool>,
+    /// Searchable. `None` leaves the server's default, which is **true**.
+    ///
+    /// `Some(false)` with `fast` is how you get a column you can sort,
+    /// aggregate and rank on without paying to put it in the inverted
+    /// index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexed: Option<bool>,
     /// Required for sorting, aggregating or ranking on this field. A query
     /// that sorts on a field without it is refused.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -36,7 +51,8 @@ impl Field {
         Field {
             name: name.into(),
             r#type: r#type.into(),
-            stored: false,
+            stored: None,
+            indexed: None,
             fast: false,
             multi: false,
             analyzer: None,
@@ -44,8 +60,16 @@ impl Field {
             similarity: None,
         }
     }
-    pub fn stored(mut self) -> Field {
-        self.stored = true;
+    /// Set whether the field comes back in `source`. The server stores it
+    /// unless you pass `false`.
+    pub fn stored(mut self, stored: bool) -> Field {
+        self.stored = Some(stored);
+        self
+    }
+    /// Set whether the field is searchable. The server indexes it unless
+    /// you pass `false`.
+    pub fn indexed(mut self, indexed: bool) -> Field {
+        self.indexed = Some(indexed);
         self
     }
     /// Make the field usable for sorting, aggregating and ranking.
@@ -62,8 +86,19 @@ impl Field {
         self.analyzer = Some(a.into());
         self
     }
+    /// Vector length, for a `dense_vector` field. Required there, and a
+    /// query vector of a different length is refused rather than scored.
+    ///
+    /// A `dense_vector` must also be [`Field::fast`] -- its values are read
+    /// per candidate document while scoring, which is what a fast field is
+    /// -- and must *not* set [`Field::multi`], which it already implies.
     pub fn dims(mut self, d: usize) -> Field {
         self.dims = Some(d);
+        self
+    }
+    /// `cosine` (the default), `dot_product` or `l2`.
+    pub fn similarity(mut self, s: impl Into<String>) -> Field {
+        self.similarity = Some(s.into());
         self
     }
 }

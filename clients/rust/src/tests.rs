@@ -162,8 +162,8 @@ fn a_field_that_holds_an_array_says_so() {
     // Indexing `["a","b"]` into a field without this is a 400: *field
     // `tags` is not multi-valued but got an array*.
     assert_eq!(
-        serde_json::to_value(Field::new("tags", "keyword").stored().multi()).unwrap(),
-        json!({"name": "tags", "type": "keyword", "stored": true, "multi": true})
+        serde_json::to_value(Field::new("tags", "keyword").multi()).unwrap(),
+        json!({"name": "tags", "type": "keyword", "multi": true})
     );
     assert!(
         serde_json::to_value(Field::new("tags", "keyword"))
@@ -172,6 +172,73 @@ fn a_field_that_holds_an_array_says_so() {
             .is_none(),
         "a single-valued field should not send multi: false"
     );
+}
+
+#[test]
+fn stored_and_indexed_are_only_sent_when_set() {
+    // Both default to true server-side, so the only value worth sending is
+    // false. This was a plain `bool` skipped when false, which meant it was
+    // unsendable either way: `.stored()` set true and the field was omitted
+    // and defaulted to true, and leaving it alone omitted it and also got
+    // true. Nothing a caller did could turn either off.
+    let plain = serde_json::to_value(Field::new("body", "text")).unwrap();
+    assert!(plain.get("stored").is_none(), "{plain}");
+    assert!(plain.get("indexed").is_none(), "{plain}");
+
+    let hidden = serde_json::to_value(Field::new("body", "text").stored(false)).unwrap();
+    assert_eq!(hidden["stored"], json!(false), "{hidden}");
+
+    let unsearchable = serde_json::to_value(Field::new("n", "i64").indexed(false).fast()).unwrap();
+    assert_eq!(unsearchable["indexed"], json!(false), "{unsearchable}");
+    assert_eq!(unsearchable["fast"], json!(true), "{unsearchable}");
+}
+
+#[test]
+fn a_vector_field_carries_its_dims_and_similarity() {
+    let v = serde_json::to_value(
+        Field::new("embedding", "dense_vector")
+            .dims(768)
+            .similarity("dot_product")
+            .fast(),
+    )
+    .unwrap();
+    assert_eq!(
+        v,
+        json!({
+            "name": "embedding",
+            "type": "dense_vector",
+            "dims": 768,
+            "similarity": "dot_product",
+            "fast": true
+        }),
+        "a dense_vector must carry dims and must not carry multi"
+    );
+}
+
+#[test]
+fn every_counter_op_has_its_own_shape() {
+    // trim_set was missing from the enum, and `CounterOp` is closed, so it
+    // was not merely inconvenient to send -- it could not be sent.
+    assert_eq!(
+        serde_json::to_value(CounterOp::trim_set("seen", 100)).unwrap(),
+        json!({"kind": "trim_set", "name": "seen", "max": 100})
+    );
+    assert_eq!(
+        serde_json::to_value(CounterOp::add_to_set("seen", vec![1, 2])).unwrap(),
+        json!({"kind": "add_to_set", "name": "seen", "values": [1, 2]})
+    );
+}
+
+#[test]
+fn a_doc_put_sends_value_not_doc() {
+    // The key `index` uses is `doc`; the key this one uses is `value`. They
+    // sit next to each other in the enum and this one shipped wrong, so it
+    // is pinned here as well as in the integration suite.
+    let v = serde_json::to_value(BulkOp::doc_put("k", json!({"a": 1}))).unwrap();
+    assert_eq!(v["op"], json!("doc_put"));
+    assert_eq!(v["value"], json!({"a": 1}));
+    assert!(v.get("doc").is_none(), "doc_put sent a `doc` key: {v}");
+    assert!(v.get("if_version").is_none(), "{v}");
 }
 
 #[test]
@@ -188,8 +255,8 @@ fn a_schema_round_trips() {
         "books",
         "id",
         vec![
-            Field::new("id", "keyword").stored(),
-            Field::new("year", "i64").stored().fast(),
+            Field::new("id", "keyword"),
+            Field::new("year", "i64").fast(),
         ],
     );
     let v = serde_json::to_value(&s).unwrap();
@@ -199,8 +266,8 @@ fn a_schema_round_trips() {
             "name": "books",
             "id_field": "id",
             "fields": [
-                {"name": "id", "type": "keyword", "stored": true},
-                {"name": "year", "type": "i64", "stored": true, "fast": true}
+                {"name": "id", "type": "keyword"},
+                {"name": "year", "type": "i64", "fast": true}
             ]
         })
     );

@@ -9,20 +9,44 @@ type Query = map[string]any
 // FieldDef is one field in a schema.
 type FieldDef struct {
 	Name string `json:"name"`
-	// Type is one of: text, keyword, i64, u64, f64, bool, date, json.
+	// Type is one of: text, keyword, i64, u64, f64, bool, date, json,
+	// dense_vector.
 	Type     string `json:"type"`
 	Analyzer string `json:"analyzer,omitempty"`
 	// SearchAsYouType builds prefix terms for the field.
 	SearchAsYouType bool `json:"search_as_you_type,omitempty"`
 	Positions       bool `json:"positions,omitempty"`
 	Lowercase       bool `json:"lowercase,omitempty"`
-	Stored          bool `json:"stored,omitempty"`
-	Indexed         bool `json:"indexed,omitempty"`
+	// Stored decides whether the field comes back in a hit's source. The
+	// server defaults it to true; nil leaves that alone.
+	//
+	// A pointer, not a bool, because the server's default is true and false
+	// is the only value worth sending. As a plain bool with omitempty this
+	// was unsendable in either direction -- true was omitted and defaulted
+	// to true, false was omitted and also defaulted to true -- so a Go
+	// caller could not turn it off, and nothing said so.
+	//
+	// Use Ptr(false). Note that an unstored field does not survive _update:
+	// a partial update rebuilds the document from what the index stores.
+	Stored *bool `json:"stored,omitempty"`
+	// Indexed decides whether the field is searchable. Defaults to true
+	// server-side; nil leaves that alone. Ptr(false) with Fast gives a
+	// column you can sort, aggregate and rank on without paying to put it
+	// in the inverted index. Same pointer, same reason, as Stored.
+	Indexed *bool `json:"indexed,omitempty"`
 	// Fast puts the field in a columnar copy. Sorting, aggregating and
 	// expression ranking all need it, and it defaults to false: see
 	// docs/queries.md, "Fast fields, and the error you will hit first".
 	Fast  bool `json:"fast,omitempty"`
 	Multi bool `json:"multi,omitempty"`
+	// Dims is the vector length, for a dense_vector field. Required there,
+	// and a query vector of a different length is refused rather than
+	// scored. A dense_vector must also be Fast -- its values are read per
+	// candidate document while scoring -- and must not set Multi, which it
+	// already implies.
+	Dims int `json:"dims,omitempty"`
+	// Similarity is "cosine" (the default), "dot_product" or "l2".
+	Similarity string `json:"similarity,omitempty"`
 }
 
 // CounterDef is one counter: a column mutated in place, costing no read, no
@@ -322,4 +346,11 @@ func AddToSet(name string, values []int64) CounterOp {
 // RemoveFromSet removes from an i64_set counter.
 func RemoveFromSet(name string, values []int64) CounterOp {
 	return CounterOp{"kind": "remove_from_set", "name": name, "values": values}
+}
+
+// TrimSet bounds a set counter's size, dropping its oldest entries. max is
+// a count, not a value. Without it a set counter grows without limit, and
+// it grows in the column that is read on every scoring pass.
+func TrimSet(name string, max int) CounterOp {
+	return CounterOp{"kind": "trim_set", "name": name, "max": max}
 }
