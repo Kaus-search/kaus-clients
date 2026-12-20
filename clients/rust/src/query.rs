@@ -25,11 +25,16 @@ pub enum Fuzziness {
 
 /// One field of a `multi_match`, with its weight.
 ///
-/// The wire shape is an object, not a bare string: `multi_match` sends
-/// `[{"field": "title", "boost": 2.0}]`. This client sent `["title"]`,
-/// which the server refuses with *invalid type: string, expected struct
-/// FieldBoost* -- so no `multi_match` it built ever ran. [`FieldBoost::from`]
-/// takes a `&str` so the common case stays short.
+/// The wire shape this client sends is an object: `multi_match` sends
+/// `[{"field": "title", "boost": 2.0}]`. It once sent `["title"]`, which
+/// every server before 1.7.0 refused with *invalid type: string, expected
+/// struct FieldBoost* -- so no `multi_match` it built ever ran.
+///
+/// From 1.7.0 the server also accepts `"title"` and `"body^2"`, the
+/// Elasticsearch spelling. This client keeps sending the object anyway: it
+/// is the only one of the three forms that round-trips a field name
+/// containing a caret, and it is what every supported server understands.
+/// [`FieldBoost::from`] takes a `&str` so the common case stays short.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FieldBoost {
     pub field: String,

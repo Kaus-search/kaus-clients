@@ -195,8 +195,9 @@ Widening the same audit from *which variants exist* to *which fields each
 variant has* found six more, all in the Rust client, all in the query DSL.
 `regexp` and `wildcard` carried `value` where the server wants `pattern`;
 `script_score` and `script_filter` carried `script` where it wants `expr`;
-`multi_match` carried a list of strings where it wants objects. Those are
-a 400 on every call — the client could not run a regexp, a wildcard, a
+`multi_match` carried a list of strings where it wanted objects — a form
+the server itself learned to read in 1.7.0, after this was fixed. Those are
+a 400 on every call against the servers that were current at the time — the client could not run a regexp, a wildcard, a
 scripted score or a multi-field match at all. `const_score` was worse: it
 carried `score` where the server wants `boost`, and because the server
 drops an unread key rather than refusing it, the request returned 200 and

@@ -119,8 +119,10 @@ no error at all.
 sending.** Both are `Option<bool>` for that reason, and `Field::new` leaves
 them unset. `.stored(false)` keeps a field searchable and out of every
 response; `.indexed(false)` with `.fast()` gives a column you can sort,
-aggregate and rank on without paying to index it. An unstored field does not
-survive `_update`, which rebuilds a document from what the index stores.
+aggregate and rank on without paying to index it. Before 1.7.0 an unstored
+field did not survive `_update`, which rebuilt the document from what the
+index stores; from 1.7.0 the update reads the document store instead and
+the field survives.
 
 **A `dense_vector` must be `fast` and must not be `multi`.** Its values are
 read per candidate document while scoring, which is what a fast field is, and
@@ -139,8 +141,9 @@ swapped, so every `doc_put` it sent was refused with *missing field
 **Every query variant now carries the server's own keys**, and six of them
 did not. `regexp` and `wildcard` took `value` where the server wants
 `pattern`; `script_score` and `script_filter` took `script` where it wants
-`expr`; `multi_match` took `Vec<String>` where it wants `Vec<FieldBoost>`.
-Those four were a 400 on every call. `const_score` took `score` where the
+`expr`; `multi_match` took `Vec<String>` where it wanted `Vec<FieldBoost>`.
+Those four were a 400 on every call. (From 1.7.0 the server also reads the
+string form of a `multi_match` field; the other three are still wrong.) `const_score` took `score` where the
 server wants `boost`, which was worse: the server drops an unread key, so
 the request succeeded and every hit scored 1.0 whatever constant you
 passed. And `term` had no `case_insensitive` at all. The constructors and

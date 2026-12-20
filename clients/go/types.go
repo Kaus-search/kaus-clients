@@ -35,8 +35,9 @@ type FieldDef struct {
 	// to true, false was omitted and also defaulted to true -- so a Go
 	// caller could not turn it off, and nothing said so.
 	//
-	// Use Ptr(false). Note that an unstored field does not survive _update:
-	// a partial update rebuilds the document from what the index stores.
+	// Use Ptr(false). Before 1.7.0 an unstored field did not survive
+	// _update, because the update rebuilt the document from what the index
+	// stores; from 1.7.0 it reads the document store and the field survives.
 	Stored *bool `json:"stored,omitempty"`
 	// Indexed decides whether the field is searchable. Defaults to true
 	// server-side; nil leaves that alone. Ptr(false) with Fast gives a
