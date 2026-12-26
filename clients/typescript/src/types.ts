@@ -443,6 +443,10 @@ export interface SearchRequest {
   routing?: string;
   /** Point-in-time cursor for deep iteration. */
   cursor?: string;
+  /** The last hit's `sort_values`, to get the page after it. Needs `sort`. */
+  search_after?: Value[];
+  /** Narrows the hits and leaves the aggregations alone. */
+  post_filter?: Query;
 }
 
 export interface Hit {
@@ -686,7 +690,13 @@ export interface HealthResponse {
 export interface ReadyResponse {
   ready: boolean;
   indices: number;
-  checkpoint: { offsets: Record<string, number>; taken_at: number };
+  checkpoint: {
+    offsets: Record<string, number>;
+    /** When the oldest shard was last snapshotted. Null if one never was. */
+    taken_at: number | null;
+    /** Events a restart would read back from the log. Newer servers only. */
+    replay?: Record<string, number>;
+  };
 }
 
 export interface ClusterHealth {
