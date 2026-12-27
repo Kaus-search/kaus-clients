@@ -31,8 +31,17 @@ jobs:
         # red, which is the one thing this job exists to do.
         run: |
           set -euo pipefail
-          sha=$(git ls-remote "https://github.com/${{ github.repository_owner }}/wagon.git" refs/heads/main | cut -f1)
+          # The server's repository was called kausd, and a pull request must
+          # not be red for as long as it takes somebody to rename it.
+          export GIT_TERMINAL_PROMPT=0
+          sha=
+          for repo in wagon kausd; do
+            url="https://github.com/${{ github.repository_owner }}/$repo.git"
+            sha=$(git ls-remote "$url" refs/heads/main | cut -f1) || true
+            [ -z "$sha" ] || break
+          done
           test -n "$sha"
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
           echo "key=wagond-${{ runner.os }}-$sha" >> "$GITHUB_OUTPUT"
 
       - name: Restore a previous build
@@ -45,7 +54,7 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.cache.outputs.cache-hit != 'true'
         with:
-          repository: ${{ github.repository_owner }}/wagon
+          repository: ${{ github.repository_owner }}/${{ steps.key.outputs.repo }}
           path: server
 
       - uses: dtolnay/rust-toolchain@stable
