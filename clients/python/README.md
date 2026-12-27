@@ -1,6 +1,6 @@
 # wagon-client
 
-Python client for [Wagon](https://github.com/wagondb/wagondb).
+Python client for [Wagon](https://github.com/wagonse/wagon).
 
 It wraps the native `/v1` surface: indices, documents, bulk, search, counters,
 named queries, snapshots and the cluster endpoints. There is a sync `Client` and

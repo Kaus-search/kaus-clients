@@ -1,6 +1,6 @@
-# @wagondb/client
+# @wagonse/client
 
-TypeScript and JavaScript client for [Wagon](https://github.com/wagondb/wagondb).
+TypeScript and JavaScript client for [Wagon](https://github.com/wagonse/wagon).
 
 It wraps the native `/v1` surface: indices, documents, bulk, search, counters,
 named queries, snapshots and the cluster endpoints. One client owns one
@@ -13,13 +13,13 @@ Requires Node 18 or later. No runtime dependencies.
 ## Install
 
 ```bash
-npm install @wagondb/client
+npm install @wagonse/client
 ```
 
 ## Sixty seconds
 
 ```ts
-import { WagonClient, incr } from '@wagondb/client';
+import { WagonClient, incr } from '@wagonse/client';
 
 const wagon = new WagonClient({ url: 'http://localhost:8080' });
 
@@ -101,7 +101,7 @@ A request that never produced an HTTP answer — DNS, connect, reset, or the
 client's own deadline — throws `ConnectionError` instead.
 
 ```ts
-import { VersionConflictError } from '@wagondb/client';
+import { VersionConflictError } from '@wagonse/client';
 
 try {
   await wagon.indexDocument('posts', doc, { ifVersion: 0 });

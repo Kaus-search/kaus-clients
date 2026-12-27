@@ -4,7 +4,7 @@ name: Release
 # package: a repository-wide version would force a release of three clients
 # every time one of them changed.
 #
-#   typescript-v0.1.0   ->  npm       @wagondb/client
+#   typescript-v0.1.0   ->  npm       @wagonse/client
 #   python-v0.1.0       ->  PyPI      wagon-client
 #   ruby-v0.1.0         ->  RubyGems  wagon-client
 #

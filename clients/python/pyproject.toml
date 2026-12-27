@@ -27,9 +27,9 @@ classifiers = [
 dependencies = ["httpx>=0.24"]
 
 [project.urls]
-Homepage = "https://github.com/wagondb/wagon-clients/tree/main/clients/python"
-Source = "https://github.com/wagondb/wagon-clients"
-Issues = "https://github.com/wagondb/wagon-clients/issues"
+Homepage = "https://github.com/wagonse/wagon-clients/tree/main/clients/python"
+Source = "https://github.com/wagonse/wagon-clients"
+Issues = "https://github.com/wagonse/wagon-clients/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "pytest-asyncio>=0.21", "mypy>=1.8", "ruff>=0.4"]

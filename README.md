@@ -1,18 +1,18 @@
 # Wagon clients
 
-Client libraries for [Wagon](https://github.com/wagondb/wagondb), a search
+Client libraries for [Wagon](https://github.com/wagonse/wagon), a search
 engine for the case where the whole dataset fits on one machine. One client per
 language, in one repository, so a change to the API is one pull request rather
 than three.
 
 | Language | Directory | Package | Registry |
 | --- | --- | --- | --- |
-| TypeScript / JavaScript | [`clients/typescript`](clients/typescript) | `@wagondb/client` | npm |
+| TypeScript / JavaScript | [`clients/typescript`](clients/typescript) | `@wagonse/client` | npm |
 | Python | [`clients/python`](clients/python) | `wagon-client` | PyPI |
 | Ruby | [`clients/ruby`](clients/ruby) | `wagon-client` | RubyGems |
-| Go | [`clients/go`](clients/go) | `github.com/wagondb/wagon-clients/clients/go` | pkg.go.dev |
+| Go | [`clients/go`](clients/go) | `github.com/wagonse/wagon-clients/clients/go` | pkg.go.dev |
 | Rust | [`clients/rust`](clients/rust) | `wagon-client` | crates.io |
-| Java | [`clients/java`](clients/java) | `io.github.wagondb:wagon-client` | Maven Central |
+| Java | [`clients/java`](clients/java) | `io.github.wagonse:wagon-client` | Maven Central |
 
 Each client has its own README with install instructions, a worked example and a
 complete API reference. Read that one; this page is about what they have in

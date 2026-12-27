@@ -11,7 +11,7 @@ Gem::Specification.new do |spec|
   spec.license = "Apache-2.0"
   spec.authors = ["Wagon contributors"]
 
-  spec.homepage = "https://github.com/wagondb/wagon-clients"
+  spec.homepage = "https://github.com/wagonse/wagon-clients"
   spec.metadata = {
     "homepage_uri" => spec.homepage,
     "source_code_uri" => "#{spec.homepage}/tree/main/clients/ruby",

@@ -31,7 +31,7 @@ jobs:
         # red, which is the one thing this job exists to do.
         run: |
           set -euo pipefail
-          sha=$(git ls-remote "https://github.com/${{ github.repository_owner }}/wagondb.git" refs/heads/main | cut -f1)
+          sha=$(git ls-remote "https://github.com/${{ github.repository_owner }}/wagon.git" refs/heads/main | cut -f1)
           test -n "$sha"
           echo "key=wagond-${{ runner.os }}-$sha" >> "$GITHUB_OUTPUT"
 
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.cache.outputs.cache-hit != 'true'
         with:
-          repository: ${{ github.repository_owner }}/wagondb
+          repository: ${{ github.repository_owner }}/wagon
           path: server
 
       - uses: dtolnay/rust-toolchain@stable
