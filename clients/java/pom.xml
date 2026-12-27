@@ -4,7 +4,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <groupId>io.github.wagondb</groupId>
+  <groupId>io.github.wagonse</groupId>
   <artifactId>wagon-client</artifactId>
   <version>0.1.0</version>
   <packaging>jar</packaging>
@@ -16,7 +16,7 @@
     HttpClient and carries a small JSON codec, so it cannot conflict with
     whatever your application already runs.
   </description>
-  <url>https://github.com/wagondb/wagon-clients</url>
+  <url>https://github.com/wagonse/wagon-clients</url>
 
   <licenses>
     <license>
@@ -27,9 +27,9 @@
   </licenses>
 
   <scm>
-    <url>https://github.com/wagondb/wagon-clients</url>
-    <connection>scm:git:https://github.com/wagondb/wagon-clients.git</connection>
-    <developerConnection>scm:git:ssh://git@github.com/wagondb/wagon-clients.git</developerConnection>
+    <url>https://github.com/wagonse/wagon-clients</url>
+    <connection>scm:git:https://github.com/wagonse/wagon-clients.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/wagonse/wagon-clients.git</developerConnection>
   </scm>
 
   <properties>

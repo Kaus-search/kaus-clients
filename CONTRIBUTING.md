@@ -20,7 +20,7 @@ private deployment. Examples use `posts`, `localhost:8080` and made-up ids.
 ## Layout
 
 ```
-clients/typescript   npm, @wagondb/client
+clients/typescript   npm, @wagonse/client
 clients/python       PyPI, wagon-client
 clients/ruby         RubyGems, wagon-client
 ```
@@ -43,7 +43,7 @@ cd clients/ruby       && bundle install && bundle exec rake test
 For the integration suites, build and run a server:
 
 ```bash
-git clone https://github.com/wagondb/wagondb && cd wagondb
+git clone https://github.com/wagonse/wagon && cd wagon
 cargo build --release -p wagon-server
 ./target/release/wagond --data-dir /tmp/wagon-sdk-data --addr 127.0.0.1:8099 \
   --engine tantivy --no-cost-limits

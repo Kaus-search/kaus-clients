@@ -1,4 +1,4 @@
-//! A Rust client for [wagond](https://github.com/wagondb/wagondb).
+//! A Rust client for [wagond](https://github.com/wagonse/wagon).
 //!
 //! ```no_run
 //! use wagon_client::{Client, Field, IndexSchema, Query, SearchRequest};

@@ -1,14 +1,14 @@
 # Wagon Go client
 
-The Go client for [Wagon](https://github.com/wagondb/wagondb), a search
+The Go client for [Wagon](https://github.com/wagonse/wagon), a search
 engine for the case where the whole dataset fits on one machine.
 
 ```
-go get github.com/wagondb/wagon-clients/clients/go
+go get github.com/wagonse/wagon-clients/clients/go
 ```
 
 ```go
-import wagon "github.com/wagondb/wagon-clients/clients/go"
+import wagon "github.com/wagonse/wagon-clients/clients/go"
 ```
 
 Go 1.21 or newer. No dependencies outside the standard library — a client
@@ -26,7 +26,7 @@ import (
 	"fmt"
 	"log"
 
-	wagon "github.com/wagondb/wagon-clients/clients/go"
+	wagon "github.com/wagonse/wagon-clients/clients/go"
 )
 
 func main() {

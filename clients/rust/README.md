@@ -1,6 +1,6 @@
 # wagon-client
 
-A Rust client for [wagond](https://github.com/wagondb/wagondb).
+A Rust client for [wagond](https://github.com/wagonse/wagon).
 
 Async, built on `reqwest`. No unsafe code.
 

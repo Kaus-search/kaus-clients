@@ -1,6 +1,6 @@
 # wagon-client
 
-Ruby client for [Wagon](https://github.com/wagondb/wagondb).
+Ruby client for [Wagon](https://github.com/wagonse/wagon).
 
 It wraps the native `/v1` surface: indices, documents, bulk, search, counters,
 named queries, snapshots and the cluster endpoints. The client holds a small

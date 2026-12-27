@@ -1,6 +1,6 @@
 # Wagon for Java
 
-A client for [Wagon](https://github.com/wagondb/wagondb), a search engine for
+A client for [Wagon](https://github.com/wagonse/wagon), a search engine for
 the case where the whole dataset fits on one machine.
 
 **No dependencies.** It uses the JDK's own `HttpClient` and carries a small
@@ -9,7 +9,7 @@ which Jackson version wins. Java 17 or newer.
 
 ```xml
 <dependency>
-  <groupId>io.github.wagondb</groupId>
+  <groupId>io.github.wagonse</groupId>
   <artifactId>wagon-client</artifactId>
   <version>0.1.0</version>
 </dependency>
@@ -21,7 +21,7 @@ it, because a Java identifier cannot contain one.
 ## A worked example
 
 ```java
-import io.github.wagondb.*;
+import io.github.wagonse.*;
 import java.util.List;
 import java.util.Map;
 

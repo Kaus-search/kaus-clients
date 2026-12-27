@@ -1,6 +1,6 @@
 // Extracted from README.md. Do not edit here: edit the README's first
 // java block, and `mvn -B verify` in CI re-extracts and runs this.
-import io.github.wagondb.*;
+import io.github.wagonse.*;
 import java.util.List;
 import java.util.Map;
 
