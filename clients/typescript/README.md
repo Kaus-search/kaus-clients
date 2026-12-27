@@ -1,6 +1,6 @@
-# @kaus-search/client
+# @wagondb/client
 
-TypeScript and JavaScript client for [Kaus](https://github.com/Kaus-search/kausd).
+TypeScript and JavaScript client for [Wagon](https://github.com/wagondb/wagondb).
 
 It wraps the native `/v1` surface: indices, documents, bulk, search, counters,
 named queries, snapshots and the cluster endpoints. One client owns one
@@ -13,17 +13,17 @@ Requires Node 18 or later. No runtime dependencies.
 ## Install
 
 ```bash
-npm install @kaus-search/client
+npm install @wagondb/client
 ```
 
 ## Sixty seconds
 
 ```ts
-import { KausClient, incr } from '@kaus-search/client';
+import { WagonClient, incr } from '@wagondb/client';
 
-const kaus = new KausClient({ url: 'http://localhost:8080' });
+const wagon = new WagonClient({ url: 'http://localhost:8080' });
 
-await kaus.createIndex('posts', {
+await wagon.createIndex('posts', {
   fields: [
     { name: 'id', type: 'keyword', fast: true },
     { name: 'title', type: 'text', analyzer: 'standard' },
@@ -33,17 +33,17 @@ await kaus.createIndex('posts', {
   counters: [{ name: 'likes', type: 'i64', default: 0 }],
 });
 
-await kaus.indexDocument(
+await wagon.indexDocument(
   'posts',
   { id: 'p1', title: 'Hello world', author_id: 'a1', created_at: Date.now() },
   { refresh: true },
 );
 
 // A like. No reindex, no commit: a counter is a slot in a column.
-await kaus.counters('posts', 'p1', [incr('likes', 1)]);
+await wagon.counters('posts', 'p1', [incr('likes', 1)]);
 
 // Rank by it, live.
-const found = await kaus.search('posts', {
+const found = await wagon.search('posts', {
   query: {
     type: 'script_score',
     query: { type: 'match', field: 'title', text: 'hello' },
@@ -54,7 +54,7 @@ const found = await kaus.search('posts', {
 });
 
 console.log(found.total, found.hits[0]?.score);
-kaus.close();
+wagon.close();
 ```
 
 ## Connection pooling
@@ -63,7 +63,7 @@ The client builds one `http.Agent` (or `https.Agent`) with `keepAlive: true` and
 reuses it for every call. Sockets are returned to the pool, not closed.
 
 ```ts
-const kaus = new KausClient({
+const wagon = new WagonClient({
   url: 'http://localhost:8080',
   maxSockets: 64,      // concurrent sockets to this node. Default 32.
   maxFreeSockets: 32,  // idle sockets kept. Default 16.
@@ -79,7 +79,7 @@ client cannot be used afterwards.
 
 Every failure the server reports arrives as
 `{"error": {"type": "...", "message": "..."}}`. The client turns that into a
-subclass of `KausApiError` carrying `type`, `status`, `method` and `path`. The
+subclass of `WagonApiError` carrying `type`, `status`, `method` and `path`. The
 `type` is the stable discriminant — switch on it, not on the message, and not on
 the status, because `schema`, `expr`, `query` and `bad_request` are all 400.
 
@@ -101,10 +101,10 @@ A request that never produced an HTTP answer — DNS, connect, reset, or the
 client's own deadline — throws `ConnectionError` instead.
 
 ```ts
-import { VersionConflictError } from '@kaus-search/client';
+import { VersionConflictError } from '@wagondb/client';
 
 try {
-  await kaus.indexDocument('posts', doc, { ifVersion: 0 });
+  await wagon.indexDocument('posts', doc, { ifVersion: 0 });
 } catch (e) {
   if (e instanceof VersionConflictError) {
     // Someone else created it.
@@ -139,7 +139,7 @@ Never retried:
 - `indexDocument`, `update`, `counters`, `bulk`
 - `promote`, `snapshot`, `backup`, `restore`
 
-Why those: Kaus applies every write as an event on an ordered log. There is no
+Why those: Wagon applies every write as an event on an ordered log. There is no
 idempotency key in the API and no de-duplication, so a request that reached the
 server was applied — and a connection reset or a client-side timeout cannot tell
 you whether it reached the server. Repeating `{"kind":"incr","by":1}` gives a
@@ -156,7 +156,7 @@ Backoff is exponential with full jitter: `backoffMs` doubling up to
 retry together. A `Retry-After` header on a 429 is honoured exactly.
 
 ```ts
-const kaus = new KausClient({
+const wagon = new WagonClient({
   url: 'http://localhost:8080',
   retry: { retries: 2, backoffMs: 100, maxBackoffMs: 2000 }, // the defaults
 });
@@ -166,14 +166,14 @@ const kaus = new KausClient({
 
 ## Authentication
 
-An unconfigured `kausd` has no authentication. A configured one takes
+An unconfigured `wagond` has no authentication. A configured one takes
 `Authorization: ApiKey <base64 of id:secret>` or
 `Authorization: Basic <base64 of user:password>`.
 
 ```ts
-new KausClient({ url, apiKey: { id: 'ingest', secret: '...' } });
-new KausClient({ url, basicAuth: { username: 'ops', password: '...' } });
-new KausClient({ url, authorization: 'ApiKey aW5nZXN0Oi4uLg==' }); // built yourself
+new WagonClient({ url, apiKey: { id: 'ingest', secret: '...' } });
+new WagonClient({ url, basicAuth: { username: 'ops', password: '...' } });
+new WagonClient({ url, authorization: 'ApiKey aW5nZXN0Oi4uLg==' }); // built yourself
 ```
 
 ## API reference
@@ -189,7 +189,7 @@ new KausClient({ url, authorization: 'ApiKey aW5nZXN0Oi4uLg==' }); // built your
 | `indexExists(index): Promise<boolean>` | `GET /v1/indices/{index}` |
 | `putSchema(index, schema)` | `PUT /v1/indices/{index}/_schema` |
 
-`createIndex` fills `name` in from the path. Kaus has no dynamic mapping: every
+`createIndex` fills `name` in from the path. Wagon has no dynamic mapping: every
 field is declared, and a field you want to sort on, aggregate on or read inside a
 ranking expression must be marked `fast: true`.
 
@@ -222,7 +222,7 @@ A document is `{ id, ...fields }`: the id is lifted out of the object, so a fiel
 when items failed, so **check `errors`** and read `items[n].error`:
 
 ```ts
-const out = await kaus.bulk('posts', [
+const out = await wagon.bulk('posts', [
   { op: 'index', doc: { id: 'a', title: 'A' } },
   { op: 'counters', id: 'a', ops: [{ kind: 'incr', name: 'views', by: 1 }] },
   { op: 'delete', id: 'old' },
@@ -234,11 +234,11 @@ if (out.errors) {
 
 ### Counters
 
-The reason Kaus exists. A counter is a column mutated in place: no read, no
+The reason Wagon exists. A counter is a column mutated in place: no read, no
 merge, no reindex, no commit, and it is read live during scoring.
 
 ```ts
-await kaus.counters('posts', 'p1', [
+await wagon.counters('posts', 'p1', [
   { kind: 'incr', name: 'likes', by: 1 },
   { kind: 'set', name: 'score', value: 0.8 },
   { kind: 'add_to_set', name: 'liked_by', values: [42] },
@@ -255,11 +255,11 @@ on it (`counter("likes")` in an expression) or call `explain`.
 ### Search
 
 ```ts
-kaus.search(index, request?, options?): Promise<SearchResponse>
-kaus.count(index, query?): Promise<CountResponse>
-kaus.scan(index, request?, options?): AsyncGenerator<Hit>
-kaus.analyze(index, { text, field? | analyzer? })
-kaus.explain(index, { id, query?, params? })
+wagon.search(index, request?, options?): Promise<SearchResponse>
+wagon.count(index, query?): Promise<CountResponse>
+wagon.scan(index, request?, options?): AsyncGenerator<Hit>
+wagon.analyze(index, { text, field? | analyzer? })
+wagon.explain(index, { id, query?, params? })
 ```
 
 `SearchRequest` fields: `query`, `from`, `size` (default 10), `sort`, `collapse`,
@@ -278,7 +278,7 @@ score with a compiled expression over fast fields, counters, per-request params
 and `now()`:
 
 ```ts
-await kaus.search('posts', {
+await wagon.search('posts', {
   query: {
     type: 'script_score',
     mode: 'replace',
@@ -304,7 +304,7 @@ Functions available: `min max abs exp ln log10 sqrt pow floor ceil round`,
 next few within each group:
 
 ```ts
-await kaus.search('posts', {
+await wagon.search('posts', {
   query: { type: 'match_all' },
   collapse: { field: 'author_id', inner_hits: 2 },
 });
@@ -323,7 +323,7 @@ a ranking change ships by re-registering the template rather than by releasing
 every client.
 
 ```ts
-await kaus.putNamedQuery('home_feed', {
+await wagon.putNamedQuery('home_feed', {
   index: 'posts',
   defaults: { followed: [] },
   template: {
@@ -334,9 +334,9 @@ await kaus.putNamedQuery('home_feed', {
   },
 });
 
-await kaus.runNamedQuery('home_feed', { user_id: 42 });
-await kaus.listNamedQueries();
-await kaus.deleteNamedQuery('home_feed');
+await wagon.runNamedQuery('home_feed', { user_id: 42 });
+await wagon.listNamedQueries();
+await wagon.deleteNamedQuery('home_feed');
 ```
 
 Every parameter is parsed into a typed value, bound into `{{placeholders}}` and
@@ -384,7 +384,7 @@ Elasticsearch-compatible surface at `/{index}/_search`, `/_bulk`, `/_cat/*` and
 `/_cluster/health`:
 
 ```ts
-const hits = await kaus.raw({
+const hits = await wagon.raw({
   method: 'POST',
   path: '/posts/_search',
   body: { query: { match_all: {} } },
@@ -396,7 +396,7 @@ const hits = await kaus.raw({
 use `rawText` for those:
 
 ```ts
-const cat = await kaus.rawText({ method: 'GET', path: '/_cat/indices', idempotent: true });
+const cat = await wagon.rawText({ method: 'GET', path: '/_cat/indices', idempotent: true });
 ```
 
 `idempotent` defaults to false on both. Say true only when repeating the call
@@ -410,9 +410,9 @@ npm test
 ```
 
 Unit tests replace the wire with a recorded transport. The integration suite runs
-against a real `kausd` and is skipped when none is reachable:
+against a real `wagond` and is skipped when none is reachable:
 
 ```bash
-kausd --data-dir /tmp/kaus-sdk-data --addr 127.0.0.1:8099 --engine tantivy --no-cost-limits
-KAUS_URL=http://127.0.0.1:8099 npm test
+wagond --data-dir /tmp/wagon-sdk-data --addr 127.0.0.1:8099 --engine tantivy --no-cost-limits
+WAGON_URL=http://127.0.0.1:8099 npm test
 ```

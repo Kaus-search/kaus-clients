@@ -12,7 +12,7 @@ import https from 'node:https';
 import { Buffer } from 'node:buffer';
 import {
   ConnectionError,
-  KausApiError,
+  WagonApiError,
   TooManyRequestsError,
   errorFromResponse,
 } from './errors.js';
@@ -27,7 +27,7 @@ export interface RetryOptions {
 }
 
 export interface TransportOptions {
-  /** Base URL of a Kaus node, e.g. `http://localhost:8080`. */
+  /** Base URL of a Wagon node, e.g. `http://localhost:8080`. */
   url: string;
   /**
    * `Authorization` header value. The server understands `ApiKey <base64 of
@@ -183,7 +183,7 @@ export class Transport {
         }
         throw error;
       } catch (e) {
-        if (e instanceof KausApiError) throw e;
+        if (e instanceof WagonApiError) throw e;
         const error =
           e instanceof ConnectionError
             ? e
@@ -307,7 +307,7 @@ function describe(e: unknown): string {
  *
  * The timer is deliberately **not** `unref`'d. An unref'd timer does not
  * hold the event loop open, so a process whose only outstanding work is a
- * Kaus retry exits before the timer fires: the awaited promise never
+ * Wagon retry exits before the timer fires: the awaited promise never
  * settles and the call neither succeeds nor throws. A short-lived script, a
  * lambda or a cron job that meets one 503 would simply stop, mid-call,
  * silently.

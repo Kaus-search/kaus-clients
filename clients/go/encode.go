@@ -1,4 +1,4 @@
-package kaus
+package wagon
 
 import (
 	"encoding/json"
@@ -9,7 +9,7 @@ import (
 func encodeJSON(v any) ([]byte, error) {
 	b, err := json.Marshal(v)
 	if err != nil {
-		return nil, fmt.Errorf("kaus: encoding request body: %w", err)
+		return nil, fmt.Errorf("wagon: encoding request body: %w", err)
 	}
 	return b, nil
 }

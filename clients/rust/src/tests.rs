@@ -5,7 +5,7 @@
 //! worth nothing; the Go client in this repo passed 42 such tests and then
 //! failed on a live server in four different ways. So these compare
 //! against literal JSON written out by hand from the server's own Rust
-//! types, and `integration.rs` runs the same calls against a real kausd.
+//! types, and `integration.rs` runs the same calls against a real wagond.
 
 use super::*;
 use serde_json::json;
@@ -344,7 +344,7 @@ fn path_segments_are_percent_encoded() {
 
 #[test]
 fn errors_are_read_out_of_the_envelope_the_server_actually_sends() {
-    // kausd wraps the detail: {"error": {"type": ..., "message": ...}}.
+    // wagond wraps the detail: {"error": {"type": ..., "message": ...}}.
     // Reading `type`/`reason` off the top level is the Elasticsearch
     // shape; it parses fine and yields two empty strings, so the client
     // reports "HTTP 400" while the server was saying exactly what broke.

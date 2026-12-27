@@ -6,36 +6,38 @@
 //!
 //!     cargo run --example roundtrip
 
-use kaus_client::{Client, Field, IndexSchema, Query, SearchRequest, SortKey, WriteOptions};
 use serde_json::json;
+use wagon_client::{Client, Field, IndexSchema, Query, SearchRequest, SortKey, WriteOptions};
 
 #[tokio::main]
-async fn main() -> kaus_client::Result<()> {
-    let kaus = Client::new("http://localhost:9200")?;
+async fn main() -> wagon_client::Result<()> {
+    let wagon = Client::new("http://localhost:9200")?;
 
-    kaus.create_index(
-        "books",
-        IndexSchema::new(
+    wagon
+        .create_index(
             "books",
-            "id",
-            vec![
-                Field::new("id", "keyword"),
-                Field::new("title", "text"),
-                Field::new("year", "i64").fast(),
-                Field::new("tags", "keyword").fast().multi(),
-            ],
-        ),
-    )
-    .await?;
+            IndexSchema::new(
+                "books",
+                "id",
+                vec![
+                    Field::new("id", "keyword"),
+                    Field::new("title", "text"),
+                    Field::new("year", "i64").fast(),
+                    Field::new("tags", "keyword").fast().multi(),
+                ],
+            ),
+        )
+        .await?;
 
-    kaus.index_with(
-        "books",
-        json!({"id": "1", "title": "The Hobbit", "year": 1937, "tags": ["fantasy"]}),
-        &WriteOptions::refresh(),
-    )
-    .await?;
+    wagon
+        .index_with(
+            "books",
+            json!({"id": "1", "title": "The Hobbit", "year": 1937, "tags": ["fantasy"]}),
+            &WriteOptions::refresh(),
+        )
+        .await?;
 
-    let found = kaus
+    let found = wagon
         .search(
             "books",
             SearchRequest::new(Query::match_("title", "hobbit"))

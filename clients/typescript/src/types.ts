@@ -1,5 +1,5 @@
 /**
- * Wire types for the Kaus native (`/v1`) API.
+ * Wire types for the Wagon native (`/v1`) API.
  *
  * These mirror the server's serde-serialised Rust types one for one. Where a
  * Rust enum is tagged — `#[serde(tag = "type")]` on `Query`, `tag = "op"` on
@@ -277,7 +277,7 @@ export type Query =
   | {
       type: 'script_score';
       query: Query;
-      /** Source of a kaus-expr expression over fast fields, counters and params. */
+      /** Source of a wagon-expr expression over fast fields, counters and params. */
       expr: string;
       mode?: ScoreMode;
       min_score?: number;
@@ -326,7 +326,7 @@ export type Aggregation =
       aggs?: Record<string, Aggregation>;
     }
   | { type: 'range'; field: string; ranges: RangeBucket[] }
-  /** Exact distinct count: Kaus holds the whole dataset, so it does not estimate. */
+  /** Exact distinct count: Wagon holds the whole dataset, so it does not estimate. */
   | { type: 'cardinality'; field: string }
   | { type: 'value_count'; field: string }
   | { type: 'stats'; field: string }

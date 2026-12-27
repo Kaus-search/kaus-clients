@@ -1,4 +1,4 @@
-package kaus
+package wagon
 
 import (
 	"bytes"
@@ -92,7 +92,7 @@ type request struct {
 	contentType string
 	// idempotent says whether repeating this request is safe.
 	//
-	// Kaus applies every write as an event on an ordered log, there is no
+	// Wagon applies every write as an event on an ordered log, there is no
 	// idempotency key in the API, and a connection reset cannot tell you
 	// whether the request arrived. Repeating an incr gives a number that is
 	// wrong and that nothing afterwards will correct.
@@ -123,7 +123,7 @@ func (c *Client) do(ctx context.Context, req request, out any) error {
 				return nil
 			}
 			if err := json.Unmarshal(body, out); err != nil {
-				return fmt.Errorf("kaus: decoding %s %s: %w", req.method, req.path, err)
+				return fmt.Errorf("wagon: decoding %s %s: %w", req.method, req.path, err)
 			}
 			return nil
 		}

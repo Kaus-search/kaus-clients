@@ -1,4 +1,4 @@
-package kaus
+package wagon
 
 // Query is a query body. It is left open rather than modelled as a type per
 // clause: the DSL is large, the server validates it and names the offending
@@ -134,7 +134,7 @@ func SortByScore(desc bool) SortKey {
 // SortByExpr sorts by a compiled expression over fast fields, live counters,
 // per-request parameters and now().
 //
-//	kaus.SortByExpr(`counter("likes")`, true)
+//	wagon.SortByExpr(`counter("likes")`, true)
 func SortByExpr(expr string, desc bool) SortKey {
 	return SortKey{Field: "_expr", Expr: expr, Desc: desc}
 }

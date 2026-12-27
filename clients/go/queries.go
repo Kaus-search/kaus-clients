@@ -1,4 +1,4 @@
-package kaus
+package wagon
 
 import (
 	"context"

@@ -8,7 +8,7 @@
  */
 
 /** The `type` discriminants the server can produce. */
-export type KausErrorType =
+export type WagonErrorType =
   | 'index_not_found'
   | 'doc_not_found'
   | 'version_conflict'
@@ -29,7 +29,7 @@ export type KausErrorType =
   | 'not_found';
 
 /** Anything this client throws. */
-export class KausError extends Error {
+export class WagonError extends Error {
   constructor(message: string) {
     super(message);
     this.name = new.target.name;
@@ -37,7 +37,7 @@ export class KausError extends Error {
 }
 
 /** The server answered, and the answer was an error. */
-export class KausApiError extends KausError {
+export class WagonApiError extends WagonError {
   /** The server's `error.type`. Switch on this, not on the message. */
   readonly type: string;
   readonly status: number;
@@ -64,13 +64,13 @@ export class KausApiError extends KausError {
 }
 
 /** No such index. `index_not_found`, 404. */
-export class IndexNotFoundError extends KausApiError {}
+export class IndexNotFoundError extends WagonApiError {}
 /** No such document in the document store. `doc_not_found`, 404. */
-export class DocNotFoundError extends KausApiError {}
+export class DocNotFoundError extends WagonApiError {}
 /** `if_version` did not match, or a create found a document. 409. */
-export class VersionConflictError extends KausApiError {}
+export class VersionConflictError extends WagonApiError {}
 /** The index already exists with a different schema. `already_exists`, 409. */
-export class AlreadyExistsError extends KausApiError {}
+export class AlreadyExistsError extends WagonApiError {}
 /**
  * This node is not the leader of that shard, so the write was not
  * applied — here or anywhere. `not_leader`, 409.
@@ -81,39 +81,39 @@ export class AlreadyExistsError extends KausApiError {}
  * record was discarded by every node. Sending the same write to the
  * current leader is correct and cannot apply it twice.
  */
-export class NotLeaderError extends KausApiError {}
+export class NotLeaderError extends WagonApiError {}
 /** No such stored query. `query_not_found`, 404. */
-export class QueryNotFoundError extends KausApiError {}
+export class QueryNotFoundError extends WagonApiError {}
 /** The request itself is wrong. 400, including `schema`, `expr` and `query`. */
-export class BadRequestError extends KausApiError {}
+export class BadRequestError extends WagonApiError {}
 /** Missing or unusable credentials. 401. */
-export class UnauthenticatedError extends KausApiError {}
+export class UnauthenticatedError extends WagonApiError {}
 /** Authenticated and not permitted. 403. */
-export class ForbiddenError extends KausApiError {}
+export class ForbiddenError extends WagonApiError {}
 /**
  * The request asks for more than this server will spend. 400, not 429: the same
  * request will fail again, so ask for less rather than waiting.
  */
-export class TooCostlyError extends KausApiError {}
+export class TooCostlyError extends WagonApiError {}
 /** Rate limited. 429. `retryAfterMs` comes from the `Retry-After` header. */
-export class TooManyRequestsError extends KausApiError {
+export class TooManyRequestsError extends WagonApiError {
   readonly retryAfterMs?: number;
-  constructor(args: ConstructorParameters<typeof KausApiError>[0] & { retryAfterMs?: number }) {
+  constructor(args: ConstructorParameters<typeof WagonApiError>[0] & { retryAfterMs?: number }) {
     super(args);
     this.retryAfterMs = args.retryAfterMs;
   }
 }
 /** The server gave up on the request. 504. */
-export class TimeoutError extends KausApiError {}
+export class TimeoutError extends WagonApiError {}
 /** The server broke. 500. */
-export class ServerError extends KausApiError {}
+export class ServerError extends WagonApiError {}
 
 /**
  * The request never produced an HTTP answer: DNS, connect, reset, or a
  * client-side deadline. Whether the server applied it is unknown, which is why
  * non-idempotent writes are not retried on this.
  */
-export class ConnectionError extends KausError {
+export class ConnectionError extends WagonError {
   override readonly cause?: unknown;
   readonly method: string;
   readonly path: string;
@@ -125,7 +125,7 @@ export class ConnectionError extends KausError {
   }
 }
 
-const BY_TYPE: Record<string, typeof KausApiError> = {
+const BY_TYPE: Record<string, typeof WagonApiError> = {
   index_not_found: IndexNotFoundError,
   doc_not_found: DocNotFoundError,
   version_conflict: VersionConflictError,
@@ -160,7 +160,7 @@ export function errorFromResponse(args: {
   path: string;
   text: string;
   retryAfterMs?: number;
-}): KausApiError {
+}): WagonApiError {
   const { status, method, path, text } = args;
   let type: string | undefined;
   let message = text.trim();
@@ -178,7 +178,7 @@ export function errorFromResponse(args: {
   if (!type) type = fallbackType(status);
   if (!message) message = `HTTP ${status}`;
 
-  const Ctor = BY_TYPE[type] ?? KausApiError;
+  const Ctor = BY_TYPE[type] ?? WagonApiError;
   if (Ctor === TooManyRequestsError) {
     return new TooManyRequestsError({
       type,

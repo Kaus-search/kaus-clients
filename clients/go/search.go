@@ -1,4 +1,4 @@
-package kaus
+package wagon
 
 import (
 	"context"
@@ -40,9 +40,9 @@ func WithSearchTimeout(d time.Duration) SearchOption {
 
 // Search runs a query.
 //
-//	res, err := c.Search(ctx, "posts", kaus.SearchRequest{
-//		Query: kaus.Query{"match": map[string]any{"title": "hobbit"}},
-//		Size:  kaus.Ptr(10),
+//	res, err := c.Search(ctx, "posts", wagon.SearchRequest{
+//		Query: wagon.Query{"match": map[string]any{"title": "hobbit"}},
+//		Size:  wagon.Ptr(10),
 //	})
 func (c *Client) Search(ctx context.Context, index string, req SearchRequest, opts ...SearchOption) (*SearchResponse, error) {
 	var o searchOpts

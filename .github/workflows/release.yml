@@ -4,9 +4,9 @@ name: Release
 # package: a repository-wide version would force a release of three clients
 # every time one of them changed.
 #
-#   typescript-v0.1.0   ->  npm       @kaus-search/client
-#   python-v0.1.0       ->  PyPI      kaus-client
-#   ruby-v0.1.0         ->  RubyGems  kaus-client
+#   typescript-v0.1.0   ->  npm       @wagondb/client
+#   python-v0.1.0       ->  PyPI      wagon-client
+#   ruby-v0.1.0         ->  RubyGems  wagon-client
 #
 # Credentials come from repository secrets — NPM_TOKEN, PYPI_TOKEN,
 # RUBYGEMS_API_KEY — and never from a file in the tree.
@@ -49,7 +49,7 @@ jobs:
               declared=$(grep -m1 '^version = ' clients/python/pyproject.toml | cut -d'"' -f2)
               ;;
             ruby)
-              declared=$(grep -m1 'VERSION = ' clients/ruby/lib/kaus/version.rb | cut -d'"' -f2)
+              declared=$(grep -m1 'VERSION = ' clients/ruby/lib/wagon/version.rb | cut -d'"' -f2)
               ;;
             *)
               echo "unknown client in tag $tag" >&2
@@ -127,11 +127,11 @@ jobs:
         env:
           RUBYGEMS_API_KEY: ${{ secrets.RUBYGEMS_API_KEY }}
         run: |
-          gem build kaus-client.gemspec
+          gem build wagon-client.gemspec
           mkdir -p "$HOME/.gem"
           # Written here rather than passed on the command line, which would
           # put the key in the process table.
           printf -- "---\n:rubygems_api_key: %s\n" "$RUBYGEMS_API_KEY" > "$HOME/.gem/credentials"
           chmod 600 "$HOME/.gem/credentials"
-          gem push "kaus-client-${{ needs.check.outputs.version }}.gem"
+          gem push "wagon-client-${{ needs.check.outputs.version }}.gem"
           rm -f "$HOME/.gem/credentials"

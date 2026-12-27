@@ -4,19 +4,19 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <groupId>io.github.kaus-search</groupId>
-  <artifactId>kaus-client</artifactId>
+  <groupId>io.github.wagondb</groupId>
+  <artifactId>wagon-client</artifactId>
   <version>0.1.0</version>
   <packaging>jar</packaging>
 
-  <name>Kaus client</name>
+  <name>Wagon client</name>
   <description>
-    A Java client for Kaus, a search engine for the case where the whole
+    A Java client for Wagon, a search engine for the case where the whole
     dataset fits on one machine. No dependencies: it uses the JDK's own
     HttpClient and carries a small JSON codec, so it cannot conflict with
     whatever your application already runs.
   </description>
-  <url>https://github.com/Kaus-search/kaus-clients</url>
+  <url>https://github.com/wagondb/wagon-clients</url>
 
   <licenses>
     <license>
@@ -27,9 +27,9 @@
   </licenses>
 
   <scm>
-    <url>https://github.com/Kaus-search/kaus-clients</url>
-    <connection>scm:git:https://github.com/Kaus-search/kaus-clients.git</connection>
-    <developerConnection>scm:git:ssh://git@github.com/Kaus-search/kaus-clients.git</developerConnection>
+    <url>https://github.com/wagondb/wagon-clients</url>
+    <connection>scm:git:https://github.com/wagondb/wagon-clients.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/wagondb/wagon-clients.git</developerConnection>
   </scm>
 
   <properties>
@@ -75,7 +75,7 @@
           No configuration: the integration suite lives beside the unit
           tests and skips itself when no server answers, so `mvn test` is
           one command whether or not you have one running. Surefire's fork
-          inherits the environment, so KAUS_URL on the command line reaches
+          inherits the environment, so WAGON_URL on the command line reaches
           it.
         -->
       </plugin>

@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
-import { KausClient, incr } from '../src/index.js';
+import { WagonClient, incr } from '../src/index.js';
 import type { FetchImpl } from '../src/index.js';
 import {
   ConnectionError,
@@ -52,11 +52,11 @@ function recorder(
 
 function clientWith(
   answers: Array<{ status: number; body: unknown; headers?: Record<string, string> } | Error>,
-  options: Partial<ConstructorParameters<typeof KausClient>[0] & object> = {},
+  options: Partial<ConstructorParameters<typeof WagonClient>[0] & object> = {},
 ) {
   const { calls, fetchImpl } = recorder(answers);
-  const client = new KausClient({
-    url: 'http://kaus.invalid:8080',
+  const client = new WagonClient({
+    url: 'http://wagon.invalid:8080',
     fetchImpl,
     retry: { retries: 2, backoffMs: 1, maxBackoffMs: 2 },
     ...(options as object),
@@ -348,15 +348,15 @@ test('a closed client refuses further calls', async () => {
 // This runs in a child process on purpose. Inside the test runner the loop
 // is held open by the runner itself, so an unref'd backoff timer still
 // fires and every in-process test passes -- which is exactly how this
-// shipped. The failure only appears when a Kaus retry is the *only*
+// shipped. The failure only appears when a Wagon retry is the *only*
 // outstanding work: the process exits, the awaited promise never settles,
 // and the call neither succeeds nor throws. Worse, the exit status is 0,
 // so a script reports success having done nothing.
 test('a retry completes in a process with nothing else to do', async () => {
   const program = `
-    import { KausClient } from '${pathToFileURL(resolve('dist/src/index.js')).href}';
+    import { WagonClient } from '${pathToFileURL(resolve('dist/src/index.js')).href}';
     let n = 0;
-    const client = new KausClient({
+    const client = new WagonClient({
       url: 'http://127.0.0.1:1',
       retries: 2,
       backoffMs: 120,

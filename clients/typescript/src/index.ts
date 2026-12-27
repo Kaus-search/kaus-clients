@@ -1,5 +1,5 @@
-export { KausClient, incr, setCounter, setField } from './client.js';
-export type { KausClientOptions, SearchOptions } from './client.js';
+export { WagonClient, incr, setCounter, setField } from './client.js';
+export type { WagonClientOptions, SearchOptions } from './client.js';
 export { Transport } from './http.js';
 export type { FetchImpl, RetryOptions, TransportOptions } from './http.js';
 export {
@@ -9,8 +9,8 @@ export {
   DocNotFoundError,
   ForbiddenError,
   IndexNotFoundError,
-  KausApiError,
-  KausError,
+  WagonApiError,
+  WagonError,
   ServerError,
   TimeoutError,
   TooCostlyError,
@@ -20,5 +20,5 @@ export {
   QueryNotFoundError,
   VersionConflictError,
 } from './errors.js';
-export type { KausErrorType } from './errors.js';
+export type { WagonErrorType } from './errors.js';
 export * from './types.js';
