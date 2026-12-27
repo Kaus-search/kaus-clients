@@ -1,6 +1,6 @@
-# Kaus for Java
+# Wagon for Java
 
-A client for [Kaus](https://github.com/Kaus-search/kausd), a search engine for
+A client for [Wagon](https://github.com/wagondb/wagondb), a search engine for
 the case where the whole dataset fits on one machine.
 
 **No dependencies.** It uses the JDK's own `HttpClient` and carries a small
@@ -9,8 +9,8 @@ which Jackson version wins. Java 17 or newer.
 
 ```xml
 <dependency>
-  <groupId>io.github.kaus-search</groupId>
-  <artifactId>kaus-client</artifactId>
+  <groupId>io.github.wagondb</groupId>
+  <artifactId>wagon-client</artifactId>
   <version>0.1.0</version>
 </dependency>
 ```
@@ -21,15 +21,15 @@ it, because a Java identifier cannot contain one.
 ## A worked example
 
 ```java
-import io.github.kaussearch.*;
+import io.github.wagondb.*;
 import java.util.List;
 import java.util.Map;
 
 public class Roundtrip {
     public static void main(String[] args) {
-        try (KausClient kaus = KausClient.create("http://127.0.0.1:9200")) {
+        try (WagonClient wagon = WagonClient.create("http://127.0.0.1:9200")) {
 
-            kaus.createIndex("books", IndexSchema.of()
+            wagon.createIndex("books", IndexSchema.of()
                     .idField("id")
                     .field(FieldDef.keyword("id"))
                     .field(FieldDef.text("title"))
@@ -37,7 +37,7 @@ public class Roundtrip {
                     .field(FieldDef.keyword("tags").multi(true).fast(true))
                     .counter(CounterDef.i64("likes").defaultValue(0)));
 
-            kaus.bulk("books", List.of(
+            wagon.bulk("books", List.of(
                     BulkOp.index(Map.of("id", "1", "title", "The Hobbit",
                             "year", 1937, "tags", List.of("fantasy"))),
                     BulkOp.index(Map.of("id", "2", "title", "The Lord of the Rings",
@@ -45,12 +45,12 @@ public class Roundtrip {
                     WriteOptions.refresh(Refresh.TRUE));
 
             // A like costs no read, no merge, no reindex and no commit.
-            kaus.counters("books", "2", List.of(CounterOp.incr("likes", 120)));
+            wagon.counters("books", "2", List.of(CounterOp.incr("likes", 120)));
 
             // And it is read live while ranking, by the expression below.
             // 1.0 + saturation(...) rather than a bare multiply, because a
             // bare multiply scores every document with no likes at zero.
-            SearchResponse r = kaus.search("books", SearchRequest.of(
+            SearchResponse r = wagon.search("books", SearchRequest.of(
                     Query.scriptScore(
                             Query.bool()
                                     .must(Query.match("title", "the"))
@@ -62,10 +62,10 @@ public class Roundtrip {
                 System.out.printf("%.3f  %s%n", hit.score(), hit.source().get("title"));
             }
 
-            GetResponse doc = kaus.get("books", "1");
+            GetResponse doc = wagon.get("books", "1");
             System.out.println(doc.version() + " " + doc.sourceAsMap());
 
-            kaus.deleteIndex("books");
+            wagon.deleteIndex("books");
         }
     }
 }
@@ -94,7 +94,7 @@ to tell you. Use `SortKey.byField`, `byScore` and `byExpr`.
 **Documents come back as `source`.** In a hit and in a document-store read
 alike — not `doc`, not `_source`.
 
-**An update takes operations, not a document.** `kaus.update(index, id,
+**An update takes operations, not a document.** `wagon.update(index, id,
 List.of(UpdateOp.set("title", "x")))`, and the id travels in the body. There
 is no `_update/{id}` route, and `POST /_counters/{id}` answers 405.
 
@@ -113,7 +113,7 @@ successful index is `201` rather than the absence of an `error` key. Walk
 
 Every failure the server reports arrives as
 `{"error": {"type": "...", "message": "..."}}` with a status from its own
-error-to-status table. The client turns that into a `KausException` subclass:
+error-to-status table. The client turns that into a `WagonException` subclass:
 
 | `type` | exception | status |
 | --- | --- | --- |
@@ -145,7 +145,7 @@ will fail again, so ask for less rather than waiting.
 ## Retrying
 
 Reads and schema writes are retried; document writes are not. That is not a
-preference you can configure, because it is not a preference. Kaus applies
+preference you can configure, because it is not a preference. Wagon applies
 every write as an event on an ordered log, there is no idempotency key in the
 API, and a connection reset cannot tell you whether the request arrived.
 Repeating an `incr` gives a number that is wrong and that nothing afterwards
@@ -162,7 +162,7 @@ fleet that failed together must not retry together. `Retry-After` on a 429 is
 honoured exactly, in place of the computed backoff.
 
 ```java
-KausClient kaus = KausClient.builder("http://127.0.0.1:9200")
+WagonClient wagon = WagonClient.builder("http://127.0.0.1:9200")
         .apiKey("id", "secret")
         .requestTimeout(Duration.ofSeconds(10))
         .retry(new RetryPolicy(4, 50, 5000))
@@ -173,14 +173,14 @@ KausClient kaus = KausClient.builder("http://127.0.0.1:9200")
 wrap, including the Elasticsearch-compatible surface. You say whether it is
 safe to repeat, because the client cannot tell.
 
-## The parts of Kaus worth reaching for
+## The parts of Wagon worth reaching for
 
 **Counters.** A column mutated in place: a like or a view costs no read, no
 merge, no reindex and no commit, and it is read live during scoring. This is
 the engine's reason to exist.
 
 ```java
-kaus.counters("posts", "p1", List.of(CounterOp.incr("likes", 1)));
+wagon.counters("posts", "p1", List.of(CounterOp.incr("likes", 1)));
 ```
 
 **Expression ranking.** A compiled expression over fast fields, live
@@ -188,7 +188,7 @@ counters, per-request parameters and `now()` replaces or combines the query's
 score. No plugin, no sandboxed scripting language.
 
 ```java
-kaus.search("posts", SearchRequest.of(
+wagon.search("posts", SearchRequest.of(
         Query.scriptScore(Query.match("body", "rust"),
                 "score() * saturation(counter(\"likes\"), 50.0)"
                 + " * exp(-0.0000000058 * (now() - field(\"created_at\")))"))
@@ -199,7 +199,7 @@ kaus.search("posts", SearchRequest.of(
 within each — a feed of one post per author, in one request.
 
 ```java
-kaus.search("posts", SearchRequest.of(Query.matchAll())
+wagon.search("posts", SearchRequest.of(Query.matchAll())
         .collapse(Collapse.on("author_id").innerHits(2)));
 ```
 
@@ -207,7 +207,7 @@ kaus.search("posts", SearchRequest.of(Query.matchAll())
 them: the three newest per category, without N+1 round trips.
 
 ```java
-kaus.search("posts", SearchRequest.of().size(0)
+wagon.search("posts", SearchRequest.of().size(0)
         .agg("by_category", Agg.terms("category", 10)
                 .sub("best", Agg.topHits(3))));
 ```
@@ -219,7 +219,7 @@ create-if-absent.
 
 ## The API
 
-`KausClient` wraps the whole native `/v1` surface.
+`WagonClient` wraps the whole native `/v1` surface.
 
 **Indices** — `listIndices`, `createIndex`, `getIndex`, `deleteIndex`,
 `putSchema`, `refresh`.
@@ -275,9 +275,9 @@ that, or hand `Json.encode` anything implementing `Json.Writable`.
 
 ### Threading
 
-`KausClient` is thread-safe and meant to be shared: one per server, for the
+`WagonClient` is thread-safe and meant to be shared: one per server, for the
 life of the process. It holds a connection pool, and a client that opens a
-TCP connection per search spends longer in the handshake than Kaus spends
+TCP connection per search spends longer in the handshake than Wagon spends
 searching — a counter bump is 0.06 ms on the server's own benchmark, which is
 less than a loopback connect.
 
@@ -305,12 +305,12 @@ answers:
 
 ```bash
 # in a checkout of the server
-cargo build --release -p kaus-server
-./target/release/kausd --data-dir /tmp/kaus-java --addr 127.0.0.1:9200 \
+cargo build --release -p wagon-server
+./target/release/wagond --data-dir /tmp/wagon-java --addr 127.0.0.1:9200 \
   --engine tantivy --no-cost-limits
 
 # then, here
-KAUS_URL=http://127.0.0.1:9200 mvn -B verify
+WAGON_URL=http://127.0.0.1:9200 mvn -B verify
 ```
 
 Every assertion in `IntegrationTest` exists because this client got that

@@ -4,7 +4,7 @@ require "minitest/autorun"
 require "json"
 require "net/http"
 
-require "kaus"
+require "wagon"
 
 # Answers a canned list of responses, remembering every request.
 #
@@ -50,6 +50,6 @@ end
 
 def client_with(answers, **options)
   rec = Recorder.new(answers)
-  options[:retry_policy] ||= Kaus::RetryPolicy.new(retries: 2, backoff: 0.001, max_backoff: 0.002)
-  [Kaus::Client.new("http://kaus.invalid:8080", http: rec.to_proc, **options), rec]
+  options[:retry_policy] ||= Wagon::RetryPolicy.new(retries: 2, backoff: 0.001, max_backoff: 0.002)
+  [Wagon::Client.new("http://wagon.invalid:8080", http: rec.to_proc, **options), rec]
 end

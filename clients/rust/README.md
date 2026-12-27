@@ -1,12 +1,12 @@
-# kaus-client
+# wagon-client
 
-A Rust client for [kausd](https://github.com/Kaus-search/kausd).
+A Rust client for [wagond](https://github.com/wagondb/wagondb).
 
 Async, built on `reqwest`. No unsafe code.
 
 ```toml
 [dependencies]
-kaus-client = "0.1"
+wagon-client = "0.1"
 tokio = { version = "1", features = ["full"] }
 serde_json = "1"
 ```
@@ -14,14 +14,14 @@ serde_json = "1"
 ## A round trip
 
 ```rust
-use kaus_client::{Client, Field, IndexSchema, Query, SearchRequest, SortKey, WriteOptions};
+use wagon_client::{Client, Field, IndexSchema, Query, SearchRequest, SortKey, WriteOptions};
 use serde_json::json;
 
 #[tokio::main]
-async fn main() -> kaus_client::Result<()> {
-    let kaus = Client::new("http://localhost:9200")?;
+async fn main() -> wagon_client::Result<()> {
+    let wagon = Client::new("http://localhost:9200")?;
 
-    kaus.create_index(
+    wagon.create_index(
         "books",
         IndexSchema::new(
             "books",
@@ -36,14 +36,14 @@ async fn main() -> kaus_client::Result<()> {
     )
     .await?;
 
-    kaus.index_with(
+    wagon.index_with(
         "books",
         json!({"id": "1", "title": "The Hobbit", "year": 1937, "tags": ["fantasy"]}),
         &WriteOptions::refresh(),
     )
     .await?;
 
-    let found = kaus
+    let found = wagon
         .search(
             "books",
             SearchRequest::new(Query::match_("title", "hobbit"))
@@ -59,7 +59,7 @@ async fn main() -> kaus_client::Result<()> {
 }
 ```
 
-## Kaus is not Elasticsearch on the wire
+## Wagon is not Elasticsearch on the wire
 
 Most of the trouble in writing a client comes from assuming it is. Each of
 these cost this client a failing test against a live server before it was
@@ -85,7 +85,7 @@ The two-line Elasticsearch form fails *every* line with `missing field 'op'`.
 **An update is a list of operations**, not a replacement document:
 
 ```rust
-# use kaus_client::UpdateOp;
+# use wagon_client::UpdateOp;
 # use serde_json::json;
 let ops = vec![
     UpdateOp::set("title", "final"),
@@ -104,7 +104,7 @@ gives you ascending results, a 200, and no warning anywhere.
 **Counters are declared in the schema**, not created on first write:
 
 ```rust
-# use kaus_client::{CounterDef, Field, IndexSchema};
+# use wagon_client::{CounterDef, Field, IndexSchema};
 let schema = IndexSchema::new("posts", "id", vec![Field::new("id", "keyword")])
     .counter(CounterDef::new("likes", "i64"));
 ```
@@ -129,7 +129,7 @@ read per candidate document while scoring, which is what a fast field is, and
 it already holds many values:
 
 ```rust
-# use kaus_client::Field;
+# use wagon_client::Field;
 let v = Field::new("embedding", "dense_vector").dims(768).fast();
 ```
 
@@ -150,7 +150,7 @@ passed. And `term` had no `case_insensitive` at all. The constructors and
 the chained setters now cover every field the server reads:
 
 ```rust
-# use kaus_client::{FieldBoost, Query, ScoreMode};
+# use wagon_client::{FieldBoost, Query, ScoreMode};
 let q = Query::multi_match(
     vec!["title".into(), FieldBoost::new("body").boost(0.5)],
     "hobbit",
@@ -177,10 +177,10 @@ Every failure is a typed variant carrying the server's own explanation,
 which it sends as `{"error": {"type": ..., "message": ...}}`.
 
 ```rust
-use kaus_client::{Client, Error};
+use wagon_client::{Client, Error};
 
-# async fn f(kaus: Client) {
-match kaus.get("books", "1").await {
+# async fn f(wagon: Client) {
+match wagon.get("books", "1").await {
     Ok(doc) => println!("{:?}", doc.source),
     Err(Error::IndexNotFound(e)) => eprintln!("no such index: {}", e.reason),
     Err(Error::DocNotFound(_)) => eprintln!("no such document"),
@@ -214,8 +214,8 @@ Two things about writes worth knowing:
 
 ```bash
 cargo test                                             # unit tests, no server
-kausd --data-dir /tmp/d --addr 127.0.0.1:9200 &
-KAUS_URL=http://127.0.0.1:9200 cargo test --test integration
+wagond --data-dir /tmp/d --addr 127.0.0.1:9200 &
+WAGON_URL=http://127.0.0.1:9200 cargo test --test integration
 ```
 
 The integration tests are the ones that matter. The unit tests here pin the

@@ -1,12 +1,12 @@
 [package]
-name = "kaus-client"
+name = "wagon-client"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "A client for kausd, the Kaus search engine."
-repository = "https://github.com/Kaus-search/kaus-clients"
+description = "A client for wagond, the Wagon search engine."
+repository = "https://github.com/wagondb/wagon-clients"
 readme = "README.md"
-keywords = ["search", "kaus", "client"]
+keywords = ["search", "wagon", "client"]
 categories = ["api-bindings"]
 
 [dependencies]

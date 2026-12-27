@@ -1,6 +1,6 @@
 //! The query DSL.
 //!
-//! **Kaus is not Elasticsearch on the wire.** A query is a tagged union
+//! **Wagon is not Elasticsearch on the wire.** A query is a tagged union
 //! with a `type` field, not an object with one key naming the query:
 //!
 //! ```json

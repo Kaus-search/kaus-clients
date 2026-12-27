@@ -1,13 +1,13 @@
 //go:build integration
 
-// Integration tests against a real kausd.
+// Integration tests against a real wagond.
 //
-//	kausd --data-dir /tmp/kaus-go-it --port 19600
-//	KAUS_URL=http://127.0.0.1:19600 go test -tags integration ./...
+//	wagond --data-dir /tmp/wagon-go-it --port 19600
+//	WAGON_URL=http://127.0.0.1:19600 go test -tags integration ./...
 //
 // Behind a build tag because it needs a server. Everything in client_test.go
 // runs against httptest and needs nothing.
-package kaus
+package wagon
 
 import (
 	"context"
@@ -21,9 +21,9 @@ import (
 
 func itClient(t *testing.T) *Client {
 	t.Helper()
-	url := os.Getenv("KAUS_URL")
+	url := os.Getenv("WAGON_URL")
 	if url == "" {
-		t.Skip("set KAUS_URL to run the integration tests")
+		t.Skip("set WAGON_URL to run the integration tests")
 	}
 	c, err := New(url)
 	if err != nil {

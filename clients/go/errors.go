@@ -1,4 +1,4 @@
-package kaus
+package wagon
 
 import (
 	"encoding/json"
@@ -17,7 +17,7 @@ import (
 //
 // Go gets sentinel errors and errors.Is rather than an exception hierarchy.
 // Switching on a type assertion to a concrete struct would make every
-// caller name a type; a sentinel reads as errors.Is(err, kaus.ErrIndexNotFound)
+// caller name a type; a sentinel reads as errors.Is(err, wagon.ErrIndexNotFound)
 // and composes with wrapping, which is how Go code expects to branch.
 
 // APIError is returned when the server answered and the answer was an error.
@@ -42,7 +42,7 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("kaus: %d %s: %s (%s %s)", e.Status, e.Type, e.Message, e.Method, e.Path)
+	return fmt.Sprintf("wagon: %d %s: %s (%s %s)", e.Status, e.Type, e.Message, e.Method, e.Path)
 }
 
 // Unwrap returns the sentinel for this error's kind, so errors.Is works.
@@ -105,7 +105,7 @@ type ConnectionError struct {
 }
 
 func (e *ConnectionError) Error() string {
-	return fmt.Sprintf("kaus: %v (%s %s)", e.Err, e.Method, e.Path)
+	return fmt.Sprintf("wagon: %v (%s %s)", e.Err, e.Method, e.Path)
 }
 
 func (e *ConnectionError) Unwrap() error { return ErrConnectionFailed }

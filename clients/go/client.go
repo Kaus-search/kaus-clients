@@ -1,25 +1,25 @@
-// Package kaus is the Go client for Kaus, a search engine for the case where
+// Package wagon is the Go client for Wagon, a search engine for the case where
 // the whole dataset fits on one machine.
 //
 // A client holds a connection pool and is safe for concurrent use. Make one
 // and share it:
 //
-//	c, err := kaus.New("http://localhost:8080")
+//	c, err := wagon.New("http://localhost:8080")
 //	if err != nil {
 //		return err
 //	}
 //	defer c.Close()
 //
-//	res, err := c.Search(ctx, "posts", kaus.SearchRequest{
+//	res, err := c.Search(ctx, "posts", wagon.SearchRequest{
 //		Query: map[string]any{"match": map[string]any{"title": "hobbit"}},
 //		Size:  10,
 //	})
 //
 // The pool is the point. A client that opens a TCP connection per search
-// spends longer in the handshake than Kaus spends searching: a counter bump
+// spends longer in the handshake than Wagon spends searching: a counter bump
 // is 0.06 ms on the server's own benchmark, which is less than a loopback
 // connect.
-package kaus
+package wagon
 
 import (
 	"context"
@@ -32,9 +32,9 @@ import (
 	"time"
 )
 
-const userAgent = "kaus-client-go"
+const userAgent = "wagon-client-go"
 
-// Client talks to one Kaus node. It is safe for concurrent use by multiple
+// Client talks to one Wagon node. It is safe for concurrent use by multiple
 // goroutines, and should be reused: the connection pool lives here.
 type Client struct {
 	baseURL string
@@ -105,17 +105,17 @@ func WithIdleTimeout(d time.Duration) Option { return func(o *options) { o.idleT
 // New returns a client for the node at baseURL.
 func New(baseURL string, opts ...Option) (*Client, error) {
 	if baseURL == "" {
-		return nil, errors.New("kaus: base URL is empty")
+		return nil, errors.New("wagon: base URL is empty")
 	}
 	u, err := url.Parse(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("kaus: parsing base URL: %w", err)
+		return nil, fmt.Errorf("wagon: parsing base URL: %w", err)
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return nil, fmt.Errorf("kaus: base URL needs an http or https scheme, got %q", u.Scheme)
+		return nil, fmt.Errorf("wagon: base URL needs an http or https scheme, got %q", u.Scheme)
 	}
 	if u.Host == "" {
-		return nil, fmt.Errorf("kaus: base URL has no host: %q", baseURL)
+		return nil, fmt.Errorf("wagon: base URL has no host: %q", baseURL)
 	}
 
 	o := options{
@@ -179,7 +179,7 @@ func (c *Client) Close() error {
 // Raw sends a request to any path, wrapping nothing. This is the escape
 // hatch for the Elasticsearch-compatible surface -- /{index}/_search,
 // /_bulk, /_cat/*, /_search/scroll and the rest -- which this client does not
-// wrap, because if you are using Kaus through that surface you are probably
+// wrap, because if you are using Wagon through that surface you are probably
 // using an Elasticsearch client already.
 //
 // The request is treated as non-idempotent unless method is GET or HEAD, so

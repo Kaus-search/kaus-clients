@@ -1,21 +1,21 @@
-//! Against a real kausd.
+//! Against a real wagond.
 //!
 //! ```bash
-//! kausd --data-dir /tmp/d --addr 127.0.0.1:9200 &
-//! KAUS_URL=http://127.0.0.1:9200 cargo test --test integration
+//! wagond --data-dir /tmp/d --addr 127.0.0.1:9200 &
+//! WAGON_URL=http://127.0.0.1:9200 cargo test --test integration
 //! ```
 //!
-//! Skipped without `KAUS_URL`. These exist because the unit tests cannot
+//! Skipped without `WAGON_URL`. These exist because the unit tests cannot
 //! catch a wire-format mistake: they assert that the client produces what
 //! the client produces. The Go client in this repo passed 42 unit tests
 //! and then failed on a live server in four separate ways, every one of
 //! them a disagreement about the shape of the JSON.
 
-use kaus_client::*;
 use serde_json::json;
+use wagon_client::*;
 
 fn url() -> Option<String> {
-    std::env::var("KAUS_URL").ok()
+    std::env::var("WAGON_URL").ok()
 }
 
 async fn fresh(client: &Client, name: &str) {
@@ -45,7 +45,7 @@ macro_rules! live {
         #[tokio::test]
         async fn $name() {
             let Some(u) = url() else {
-                eprintln!("skipping {}: set KAUS_URL", stringify!($name));
+                eprintln!("skipping {}: set WAGON_URL", stringify!($name));
                 return;
             };
             let client = Client::new(&u).expect("client");

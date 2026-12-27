@@ -1,18 +1,18 @@
-# Kaus clients
+# Wagon clients
 
-Client libraries for [Kaus](https://github.com/Kaus-search/kausd), a search
+Client libraries for [Wagon](https://github.com/wagondb/wagondb), a search
 engine for the case where the whole dataset fits on one machine. One client per
 language, in one repository, so a change to the API is one pull request rather
 than three.
 
 | Language | Directory | Package | Registry |
 | --- | --- | --- | --- |
-| TypeScript / JavaScript | [`clients/typescript`](clients/typescript) | `@kaus-search/client` | npm |
-| Python | [`clients/python`](clients/python) | `kaus-client` | PyPI |
-| Ruby | [`clients/ruby`](clients/ruby) | `kaus-client` | RubyGems |
-| Go | [`clients/go`](clients/go) | `github.com/Kaus-search/kaus-clients/clients/go` | pkg.go.dev |
-| Rust | [`clients/rust`](clients/rust) | `kaus-client` | crates.io |
-| Java | [`clients/java`](clients/java) | `io.github.kaus-search:kaus-client` | Maven Central |
+| TypeScript / JavaScript | [`clients/typescript`](clients/typescript) | `@wagondb/client` | npm |
+| Python | [`clients/python`](clients/python) | `wagon-client` | PyPI |
+| Ruby | [`clients/ruby`](clients/ruby) | `wagon-client` | RubyGems |
+| Go | [`clients/go`](clients/go) | `github.com/wagondb/wagon-clients/clients/go` | pkg.go.dev |
+| Rust | [`clients/rust`](clients/rust) | `wagon-client` | crates.io |
+| Java | [`clients/java`](clients/java) | `io.github.wagondb:wagon-client` | Maven Central |
 
 Each client has its own README with install instructions, a worked example and a
 complete API reference. Read that one; this page is about what they have in
@@ -73,14 +73,14 @@ GET    /metrics                           Prometheus
 The Elasticsearch-compatible surface — `/{index}/_search`, `/_bulk`,
 `/_cat/*`, `/_search/scroll`, `/_index_template/*` and the rest — is reachable
 through each client's escape hatch (`raw`) but is not wrapped. If you are using
-Kaus through that surface you are probably using an existing Elasticsearch
+Wagon through that surface you are probably using an existing Elasticsearch
 client already, which is the point of it existing.
 
 ## What they have in common
 
 **Connection reuse.** Every client holds a pool and keeps connections alive. A
 client that opens a TCP connection per search spends longer in the handshake
-than Kaus spends searching — a counter bump is 0.06 ms on the server's own
+than Wagon spends searching — a counter bump is 0.06 ms on the server's own
 benchmark, which is less than a loopback connect. Pool size is configurable in
 all of them.
 
@@ -93,7 +93,7 @@ class; the `type` is the stable discriminant, not the status, because
 idea as sentinel errors and `errors.Is`, and Rust as one `Error` enum.
 
 **The same retry rule.** Retry reads and idempotent writes; never retry a write
-that may already have been applied. Kaus applies every write as an event on an
+that may already have been applied. Wagon applies every write as an event on an
 ordered log, there is no idempotency key in the API, and a connection reset
 cannot tell you whether the request arrived. Repeating an `incr` gives a number
 that is wrong and that nothing afterwards will correct, so the client fails the
@@ -111,9 +111,9 @@ builders, immutable records, and — like Go — no dependencies at all, because
 a search client should not start an argument about which Jackson version
 wins. They are the same API, not the same code shape.
 
-## The parts of Kaus worth reaching for
+## The parts of Wagon worth reaching for
 
-These are the reasons to use Kaus rather than a generic search engine, so every
+These are the reasons to use Wagon rather than a generic search engine, so every
 client makes them first-class.
 
 **Counters.** A counter is a column mutated in place: a like or a view costs no
@@ -121,7 +121,7 @@ read, no merge, no reindex and no commit, and it is read live during scoring.
 This is the engine's reason to exist.
 
 ```ts
-await kaus.counters('posts', 'p1', [{ kind: 'incr', name: 'likes', by: 1 }]);
+await wagon.counters('posts', 'p1', [{ kind: 'incr', name: 'likes', by: 1 }]);
 ```
 
 **Expression ranking.** A compiled expression over fast fields, live counters,
@@ -163,19 +163,19 @@ runs against a real server and skips itself when none is reachable:
 
 ```bash
 # in a checkout of the server
-cargo build --release -p kaus-server
-./target/release/kausd --data-dir /tmp/kaus-sdk-data --addr 127.0.0.1:8099 \
+cargo build --release -p wagon-server
+./target/release/wagond --data-dir /tmp/wagon-sdk-data --addr 127.0.0.1:8099 \
   --engine tantivy --no-cost-limits
 
 # then, in this repo
-KAUS_URL=http://127.0.0.1:8099 npm test     # and pytest, rake test,
+WAGON_URL=http://127.0.0.1:8099 npm test     # and pytest, rake test,
                                             # go test -tags integration,
                                             # cargo test, mvn verify
 ```
 
 Every client's integration suite skips itself when no server answers, so one
 command works either way. That is also the trap: a suite that silently skipped
-is a suite that proved nothing. Each language's CI job starts a real `kausd`
+is a suite that proved nothing. Each language's CI job starts a real `wagond`
 before running it, and the clients in this repository have between them shipped
 twenty wire-format mistakes that passed their unit tests and failed on first
 contact with a live server, and had between them left three features of the

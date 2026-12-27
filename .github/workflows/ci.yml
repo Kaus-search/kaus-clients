@@ -17,7 +17,7 @@ jobs:
   # suite. Building it per language job would cost three Rust builds to test
   # three HTTP clients.
   server:
-    name: Build kausd
+    name: Build wagond
     runs-on: ubuntu-latest
     outputs:
       cache-key: ${{ steps.key.outputs.key }}
@@ -26,26 +26,26 @@ jobs:
         id: key
         # The server's current commit, not the bare word "main". With a key
         # that never changes the cache never misses, and the clients are
-        # tested forever against whichever kausd happened to be built first
+        # tested forever against whichever wagond happened to be built first
         # -- so a server change that breaks a client cannot turn this build
         # red, which is the one thing this job exists to do.
         run: |
           set -euo pipefail
-          sha=$(git ls-remote https://github.com/Kaus-search/kausd.git refs/heads/main | cut -f1)
+          sha=$(git ls-remote "https://github.com/${{ github.repository_owner }}/wagondb.git" refs/heads/main | cut -f1)
           test -n "$sha"
-          echo "key=kausd-${{ runner.os }}-$sha" >> "$GITHUB_OUTPUT"
+          echo "key=wagond-${{ runner.os }}-$sha" >> "$GITHUB_OUTPUT"
 
       - name: Restore a previous build
         id: cache
         uses: actions/cache@v4
         with:
-          path: kausd-bin
+          path: wagond-bin
           key: ${{ steps.key.outputs.key }}
 
       - uses: actions/checkout@v4
         if: steps.cache.outputs.cache-hit != 'true'
         with:
-          repository: Kaus-search/kausd
+          repository: ${{ github.repository_owner }}/wagondb
           path: server
 
       - uses: dtolnay/rust-toolchain@stable
@@ -55,14 +55,14 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         working-directory: server
         run: |
-          cargo build --release -p kaus-server
-          mkdir -p ../kausd-bin
-          cp target/release/kausd ../kausd-bin/kausd
+          cargo build --release -p wagon-server
+          mkdir -p ../wagond-bin
+          cp target/release/wagond ../wagond-bin/wagond
 
       - uses: actions/upload-artifact@v4
         with:
-          name: kausd
-          path: kausd-bin/kausd
+          name: wagond
+          path: wagond-bin/wagond
           retention-days: 1
 
   typescript:
@@ -83,24 +83,24 @@ jobs:
           node-version: ${{ matrix.node }}
       - uses: actions/download-artifact@v4
         with:
-          name: kausd
-          path: /tmp/kausd-bin
-      - name: Start kausd
+          name: wagond
+          path: /tmp/wagond-bin
+      - name: Start wagond
         run: |
-          chmod +x /tmp/kausd-bin/kausd
-          /tmp/kausd-bin/kausd --data-dir /tmp/kaus-ts --addr 127.0.0.1:8099 \
+          chmod +x /tmp/wagond-bin/wagond
+          /tmp/wagond-bin/wagond --data-dir /tmp/wagon-ts --addr 127.0.0.1:8099 \
             --engine tantivy --no-cost-limits &
           for _ in $(seq 1 50); do
             curl -sf http://127.0.0.1:8099/healthz >/dev/null && exit 0
             sleep 0.2
           done
-          echo "kausd did not come up" >&2
+          echo "wagond did not come up" >&2
           exit 1
       - run: npm install
       - run: npm run typecheck
       - run: npm test
         env:
-          KAUS_URL: http://127.0.0.1:8099
+          WAGON_URL: http://127.0.0.1:8099
 
   python:
     name: Python ${{ matrix.python }}
@@ -135,18 +135,18 @@ jobs:
           python-version: ${{ matrix.python }}
       - uses: actions/download-artifact@v4
         with:
-          name: kausd
-          path: /tmp/kausd-bin
-      - name: Start kausd
+          name: wagond
+          path: /tmp/wagond-bin
+      - name: Start wagond
         run: |
-          chmod +x /tmp/kausd-bin/kausd
-          /tmp/kausd-bin/kausd --data-dir /tmp/kaus-py --addr 127.0.0.1:8099 \
+          chmod +x /tmp/wagond-bin/wagond
+          /tmp/wagond-bin/wagond --data-dir /tmp/wagon-py --addr 127.0.0.1:8099 \
             --engine tantivy --no-cost-limits &
           for _ in $(seq 1 50); do
             curl -sf http://127.0.0.1:8099/healthz >/dev/null && exit 0
             sleep 0.2
           done
-          echo "kausd did not come up" >&2
+          echo "wagond did not come up" >&2
           exit 1
       - run: pip install -e ".[dev]"
       - run: ruff check .
@@ -156,7 +156,7 @@ jobs:
         run: mypy
       - run: pytest -q
         env:
-          KAUS_URL: http://127.0.0.1:8099
+          WAGON_URL: http://127.0.0.1:8099
 
   ruby:
     name: Ruby ${{ matrix.ruby }}
@@ -178,23 +178,23 @@ jobs:
           working-directory: clients/ruby
       - uses: actions/download-artifact@v4
         with:
-          name: kausd
-          path: /tmp/kausd-bin
-      - name: Start kausd
+          name: wagond
+          path: /tmp/wagond-bin
+      - name: Start wagond
         run: |
-          chmod +x /tmp/kausd-bin/kausd
-          /tmp/kausd-bin/kausd --data-dir /tmp/kaus-rb --addr 127.0.0.1:8099 \
+          chmod +x /tmp/wagond-bin/wagond
+          /tmp/wagond-bin/wagond --data-dir /tmp/wagon-rb --addr 127.0.0.1:8099 \
             --engine tantivy --no-cost-limits &
           for _ in $(seq 1 50); do
             curl -sf http://127.0.0.1:8099/healthz >/dev/null && exit 0
             sleep 0.2
           done
-          echo "kausd did not come up" >&2
+          echo "wagond did not come up" >&2
           exit 1
       - run: bundle exec rubocop
       - run: bundle exec rake test
         env:
-          KAUS_URL: http://127.0.0.1:8099
+          WAGON_URL: http://127.0.0.1:8099
 
   # The one check that is not a test. This repository is public and the
   # release workflow reads credentials from secrets, so a credential written
@@ -220,18 +220,18 @@ jobs:
           cache-dependency-path: clients/go/go.mod
       - uses: actions/download-artifact@v4
         with:
-          name: kausd
-          path: /tmp/kausd-bin
-      - name: Start kausd
+          name: wagond
+          path: /tmp/wagond-bin
+      - name: Start wagond
         run: |
-          chmod +x /tmp/kausd-bin/kausd
-          /tmp/kausd-bin/kausd --data-dir /tmp/kaus-go --addr 127.0.0.1:8101 \
+          chmod +x /tmp/wagond-bin/wagond
+          /tmp/wagond-bin/wagond --data-dir /tmp/wagon-go --addr 127.0.0.1:8101 \
             --engine tantivy --no-cost-limits &
           for _ in $(seq 1 50); do
             curl -sf http://127.0.0.1:8101/healthz >/dev/null && exit 0
             sleep 0.2
           done
-          echo "kausd did not come up" >&2
+          echo "wagond did not come up" >&2
           exit 1
       - name: gofmt
         # gofmt -l prints what it would change and exits 0 either way, so
@@ -247,7 +247,7 @@ jobs:
       - name: Integration tests
         run: go test -race -tags integration ./...
         env:
-          KAUS_URL: http://127.0.0.1:8101
+          WAGON_URL: http://127.0.0.1:8101
 
   rust:
     name: Rust ${{ matrix.rust }}
@@ -273,18 +273,18 @@ jobs:
           workspaces: clients/rust
       - uses: actions/download-artifact@v4
         with:
-          name: kausd
-          path: /tmp/kausd-bin
-      - name: Start kausd
+          name: wagond
+          path: /tmp/wagond-bin
+      - name: Start wagond
         run: |
-          chmod +x /tmp/kausd-bin/kausd
-          /tmp/kausd-bin/kausd --data-dir /tmp/kaus-rust --addr 127.0.0.1:9200 \
+          chmod +x /tmp/wagond-bin/wagond
+          /tmp/wagond-bin/wagond --data-dir /tmp/wagon-rust --addr 127.0.0.1:9200 \
             --engine tantivy --no-cost-limits &
           for _ in $(seq 1 50); do
             curl -sf http://127.0.0.1:9200/healthz >/dev/null && exit 0
             sleep 0.2
           done
-          echo "kausd did not come up" >&2
+          echo "wagond did not come up" >&2
           exit 1
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
@@ -297,14 +297,14 @@ jobs:
         run: cargo test --lib
       - name: Doc tests
         run: cargo test --doc
-      - name: Integration tests against a live kausd
+      - name: Integration tests against a live wagond
         run: cargo test --test integration
         env:
-          KAUS_URL: http://127.0.0.1:9200
+          WAGON_URL: http://127.0.0.1:9200
       - name: The README example actually runs
         run: cargo run --example roundtrip
         env:
-          KAUS_URL: http://127.0.0.1:9200
+          WAGON_URL: http://127.0.0.1:9200
 
   java:
     name: Java ${{ matrix.java }}
@@ -328,18 +328,18 @@ jobs:
           cache: maven
       - uses: actions/download-artifact@v4
         with:
-          name: kausd
-          path: /tmp/kausd-bin
-      - name: Start kausd
+          name: wagond
+          path: /tmp/wagond-bin
+      - name: Start wagond
         run: |
-          chmod +x /tmp/kausd-bin/kausd
-          /tmp/kausd-bin/kausd --data-dir /tmp/kaus-java --addr 127.0.0.1:9200 \
+          chmod +x /tmp/wagond-bin/wagond
+          /tmp/wagond-bin/wagond --data-dir /tmp/wagon-java --addr 127.0.0.1:9200 \
             --engine tantivy --no-cost-limits &
           for _ in $(seq 1 50); do
             curl -sf http://127.0.0.1:9200/healthz >/dev/null && exit 0
             sleep 0.2
           done
-          echo "kausd did not come up" >&2
+          echo "wagond did not come up" >&2
           exit 1
       - name: The README example and examples/Roundtrip.java still agree
         # The example in the README is the one people copy, so it is the one
@@ -353,7 +353,7 @@ jobs:
       - name: Build, unit tests, integration tests, javadoc
         run: mvn -B -ntp verify
         env:
-          KAUS_URL: http://127.0.0.1:9200
+          WAGON_URL: http://127.0.0.1:9200
       - name: The README example actually runs
         # Single-file source launch, so this is the file as a reader would
         # copy it rather than something the build rewrote.

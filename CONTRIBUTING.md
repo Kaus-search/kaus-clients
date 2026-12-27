@@ -1,15 +1,15 @@
 # Contributing
 
 Thank you for looking. This repository holds one client per language for the
-Kaus search engine. The clients are independent — separate toolchains, separate
+Wagon search engine. The clients are independent — separate toolchains, separate
 versions, separate releases — so a change usually touches one directory.
 
 ## Before you start
 
 **The server is the specification.** Every route, field name and error type in
 these clients is derived from the server's source, not from a document that
-describes it. `crates/kaus-api/src/routes/mod.rs` has the route table,
-`crates/kaus-core/src/` has the request and response types, and because those
+describes it. `crates/wagon-api/src/routes/mod.rs` has the route table,
+`crates/wagon-core/src/` has the request and response types, and because those
 types are serde-serialised they *are* the wire format. If a client disagrees
 with the server, the client is wrong.
 
@@ -20,9 +20,9 @@ private deployment. Examples use `posts`, `localhost:8080` and made-up ids.
 ## Layout
 
 ```
-clients/typescript   npm, @kaus-search/client
-clients/python       PyPI, kaus-client
-clients/ruby         RubyGems, kaus-client
+clients/typescript   npm, @wagondb/client
+clients/python       PyPI, wagon-client
+clients/ruby         RubyGems, wagon-client
 ```
 
 Each has its own README with the full API reference. Keep it current: the
@@ -43,13 +43,13 @@ cd clients/ruby       && bundle install && bundle exec rake test
 For the integration suites, build and run a server:
 
 ```bash
-git clone https://github.com/Kaus-search/kausd && cd kausd
-cargo build --release -p kaus-server
-./target/release/kausd --data-dir /tmp/kaus-sdk-data --addr 127.0.0.1:8099 \
+git clone https://github.com/wagondb/wagondb && cd wagondb
+cargo build --release -p wagon-server
+./target/release/wagond --data-dir /tmp/wagon-sdk-data --addr 127.0.0.1:8099 \
   --engine tantivy --no-cost-limits
 ```
 
-and point the tests at it with `KAUS_URL=http://127.0.0.1:8099`. The default is
+and point the tests at it with `WAGON_URL=http://127.0.0.1:8099`. The default is
 already that address, so usually there is nothing to set.
 
 A change to a client's behaviour against the server needs an integration test.
@@ -75,7 +75,7 @@ When the server grows a route:
 Retry reads and idempotent writes. Never retry a write that may already have
 been applied.
 
-Kaus applies every write as an event on an ordered log. There is no idempotency
+Wagon applies every write as an event on an ordered log. There is no idempotency
 key in the API and no de-duplication, so a request that reached the server was
 applied — and a connection reset or a client-side timeout cannot tell you
 whether it reached the server. Repeating `{"kind": "incr", "by": 1}` gives a
@@ -123,6 +123,6 @@ put a credential in a file.
 
 ## Reporting a problem
 
-Open an issue with the client and version, the Kaus server version, the call you
+Open an issue with the client and version, the Wagon server version, the call you
 made, and what came back. If the server answered, include the whole error body —
 the `type` is the part that identifies it.

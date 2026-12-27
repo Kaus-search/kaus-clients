@@ -1,6 +1,6 @@
-# kaus-client
+# wagon-client
 
-Ruby client for [Kaus](https://github.com/Kaus-search/kausd).
+Ruby client for [Wagon](https://github.com/wagondb/wagondb).
 
 It wraps the native `/v1` surface: indices, documents, bulk, search, counters,
 named queries, snapshots and the cluster endpoints. The client holds a small
@@ -14,41 +14,41 @@ Ruby 3.0 or later. Standard library only.
 ## Install
 
 ```bash
-gem install kaus-client
+gem install wagon-client
 ```
 
 or in a Gemfile:
 
 ```ruby
-gem "kaus-client"
+gem "wagon-client"
 ```
 
 ## Sixty seconds
 
 ```ruby
-require "kaus"
+require "wagon"
 
-kaus = Kaus::Client.new("http://localhost:8080")
+wagon = Wagon::Client.new("http://localhost:8080")
 
-kaus.create_index("posts",
+wagon.create_index("posts",
   fields: [
-    Kaus.field(:id, :keyword, fast: true),
-    Kaus.field(:title, :text, analyzer: "standard"),
-    Kaus.field(:author_id, :keyword, fast: true),
-    Kaus.field(:created_at, :date, fast: true)
+    Wagon.field(:id, :keyword, fast: true),
+    Wagon.field(:title, :text, analyzer: "standard"),
+    Wagon.field(:author_id, :keyword, fast: true),
+    Wagon.field(:created_at, :date, fast: true)
   ],
-  counters: [Kaus.counter(:likes, :i64, default: 0)])
+  counters: [Wagon.counter(:likes, :i64, default: 0)])
 
-kaus.index_document("posts", {
+wagon.index_document("posts", {
   id: "p1", title: "Hello world", author_id: "a1",
   created_at: (Time.now.to_f * 1000).to_i
 }, refresh: true)
 
 # A like. No reindex, no commit: a counter is a slot in a column.
-kaus.counters("posts", "p1", [Kaus.incr(:likes, 1)])
+wagon.counters("posts", "p1", [Wagon.incr(:likes, 1)])
 
 # Rank by it, live.
-found = kaus.search("posts",
+found = wagon.search("posts",
   query: {
     type: "script_score",
     query: { type: "match", field: "title", text: "hello" },
@@ -58,13 +58,13 @@ found = kaus.search("posts",
   source: ["title"])
 
 puts found["total"], found["hits"][0]["score"]
-kaus.close
+wagon.close
 ```
 
-`Kaus::Client.open` takes a block and closes the pool afterwards:
+`Wagon::Client.open` takes a block and closes the pool afterwards:
 
 ```ruby
-Kaus::Client.open("http://localhost:8080") { |kaus| kaus.list_indices }
+Wagon::Client.open("http://localhost:8080") { |wagon| wagon.list_indices }
 ```
 
 ## Shapes
@@ -75,8 +75,8 @@ so `query: { type: "match_all" }` and `"query" => { "type" => "match_all" }` are
 the same request. Responses are left as the server sent them rather than being
 wrapped, so nothing has to be kept in step with the server's types.
 
-`Kaus.field`, `Kaus.counter`, `Kaus.incr`, `Kaus.set_counter` and
-`Kaus.set_field` build the shapes that are tedious to spell by hand.
+`Wagon.field`, `Wagon.counter`, `Wagon.incr`, `Wagon.set_counter` and
+`Wagon.set_field` build the shapes that are tedious to spell by hand.
 
 ## Connection pooling
 
@@ -87,7 +87,7 @@ a connection to one thread at a time and takes it back afterwards. Past
 sockets at the one moment the server is already struggling.
 
 ```ruby
-Kaus::Client.new("http://localhost:8080",
+Wagon::Client.new("http://localhost:8080",
   pool_size: 16,         # connections kept to this node. Default 8.
   open_timeout: 5.0,     # seconds to connect. Default 5.
   read_timeout: 30.0,    # seconds to wait for a response. Default 30.
@@ -102,33 +102,33 @@ with unread bytes on it would hand the next caller somebody else's answer.
 
 Every failure the server reports arrives as
 `{"error": {"type": "...", "message": "..."}}`. The client turns that into a
-subclass of `Kaus::APIError` carrying `type`, `status`, `method`, `path` and the
+subclass of `Wagon::APIError` carrying `type`, `status`, `method`, `path` and the
 parsed `body`. The `type` is the stable discriminant — rescue on the class, not
 on the message, and not on the status, because `schema`, `expr`, `query` and
 `bad_request` are all 400.
 
 | `type` | Class | Status |
 | --- | --- | --- |
-| `index_not_found` | `Kaus::IndexNotFound` | 404 |
-| `doc_not_found` | `Kaus::DocNotFound` | 404 |
-| `version_conflict` | `Kaus::VersionConflict` | 409 |
-| `already_exists` | `Kaus::AlreadyExists` | 409 |
-| `bad_request`, `schema`, `expr`, `query` | `Kaus::BadRequest` | 400 |
-| `unauthenticated` | `Kaus::Unauthenticated` | 401 |
-| `forbidden` | `Kaus::Forbidden` | 403 |
-| `too_costly` | `Kaus::TooCostly` | 400 |
-| `too_many_requests` | `Kaus::TooManyRequests` | 429 |
-| `timeout` | `Kaus::ServerTimeout` | 504 |
-| `storage`, `internal` | `Kaus::ServerError` | 500 |
+| `index_not_found` | `Wagon::IndexNotFound` | 404 |
+| `doc_not_found` | `Wagon::DocNotFound` | 404 |
+| `version_conflict` | `Wagon::VersionConflict` | 409 |
+| `already_exists` | `Wagon::AlreadyExists` | 409 |
+| `bad_request`, `schema`, `expr`, `query` | `Wagon::BadRequest` | 400 |
+| `unauthenticated` | `Wagon::Unauthenticated` | 401 |
+| `forbidden` | `Wagon::Forbidden` | 403 |
+| `too_costly` | `Wagon::TooCostly` | 400 |
+| `too_many_requests` | `Wagon::TooManyRequests` | 429 |
+| `timeout` | `Wagon::ServerTimeout` | 504 |
+| `storage`, `internal` | `Wagon::ServerError` | 500 |
 
 A request that never produced an HTTP answer — DNS, connect, reset, or the
-client's own deadline — raises `Kaus::ConnectionFailed` instead. Everything
-derives from `Kaus::Error`.
+client's own deadline — raises `Wagon::ConnectionFailed` instead. Everything
+derives from `Wagon::Error`.
 
 ```ruby
 begin
-  kaus.index_document("posts", doc, if_version: 0)
-rescue Kaus::VersionConflict
+  wagon.index_document("posts", doc, if_version: 0)
+rescue Wagon::VersionConflict
   # someone else created it
 end
 ```
@@ -160,7 +160,7 @@ Never retried:
 - `index_document`, `update`, `counters`, `bulk`
 - `promote`, `snapshot`, `backup`, `restore`
 
-Why those: Kaus applies every write as an event on an ordered log. There is no
+Why those: Wagon applies every write as an event on an ordered log. There is no
 idempotency key in the API and no de-duplication, so a request that reached the
 server was applied — and a connection reset or a client-side timeout cannot tell
 you whether it reached the server. Repeating `{"kind" => "incr", "by" => 1}`
@@ -176,20 +176,20 @@ Backoff is exponential with full jitter, so a fleet that fails together does not
 retry together. A `Retry-After` header on a 429 is honoured exactly.
 
 ```ruby
-Kaus::Client.new(url, retry_policy: Kaus::RetryPolicy.new(retries: 2, backoff: 0.1, max_backoff: 2.0))
-Kaus::Client.new(url, retry_policy: Kaus::RetryPolicy.new(retries: 0)) # off
+Wagon::Client.new(url, retry_policy: Wagon::RetryPolicy.new(retries: 2, backoff: 0.1, max_backoff: 2.0))
+Wagon::Client.new(url, retry_policy: Wagon::RetryPolicy.new(retries: 0)) # off
 ```
 
 ## Authentication
 
-An unconfigured `kausd` has no authentication. A configured one takes
+An unconfigured `wagond` has no authentication. A configured one takes
 `Authorization: ApiKey <base64 of id:secret>` or
 `Authorization: Basic <base64 of user:password>`.
 
 ```ruby
-Kaus::Client.new(url, api_key: ["ingest", "..."])
-Kaus::Client.new(url, basic_auth: ["ops", "..."])
-Kaus::Client.new(url, authorization: "ApiKey aW5nZXN0Oi4uLg==")
+Wagon::Client.new(url, api_key: ["ingest", "..."])
+Wagon::Client.new(url, basic_auth: ["ops", "..."])
+Wagon::Client.new(url, authorization: "ApiKey aW5nZXN0Oi4uLg==")
 ```
 
 ## API reference
@@ -205,7 +205,7 @@ Kaus::Client.new(url, authorization: "ApiKey aW5nZXN0Oi4uLg==")
 | `index_exists?(index)` | `GET /v1/indices/{index}` |
 | `put_schema(index, schema)` | `PUT /v1/indices/{index}/_schema` |
 
-`create_index` fills `name` in from the path. Kaus has no dynamic mapping: every
+`create_index` fills `name` in from the path. Wagon has no dynamic mapping: every
 field is declared, and a field you want to sort on, aggregate on or read inside a
 ranking expression must be `fast: true`.
 
@@ -243,9 +243,9 @@ Update ops: `set`, `set_if_absent`, `unset`, `incr`, `append_unique`,
 even when items failed, so **check `"errors"`**:
 
 ```ruby
-out = kaus.bulk("posts", [
+out = wagon.bulk("posts", [
   { op: "index", doc: { id: "a", title: "A" } },
-  { op: "counters", id: "a", ops: [Kaus.incr(:views)] },
+  { op: "counters", id: "a", ops: [Wagon.incr(:views)] },
   { op: "delete", id: "old" }
 ])
 out["items"].each { |i| warn "#{i['item']}: #{i['error']}" if i["error"] } if out["errors"]
@@ -253,11 +253,11 @@ out["items"].each { |i| warn "#{i['item']}: #{i['error']}" if i["error"] } if ou
 
 ### Counters
 
-The reason Kaus exists. A counter is a column mutated in place: no read, no
+The reason Wagon exists. A counter is a column mutated in place: no read, no
 merge, no reindex, no commit, and it is read live during scoring.
 
 ```ruby
-kaus.counters("posts", "p1", [
+wagon.counters("posts", "p1", [
   { kind: "incr", name: "likes", by: 1 },
   { kind: "set", name: "score", value: 0.8 },
   { kind: "add_to_set", name: "liked_by", values: [42] },
@@ -272,18 +272,18 @@ on it (`counter("likes")` in an expression) or call `explain`.
 ### Search
 
 ```ruby
-kaus.search(index, request = {}, routing:, search_type:, allow_partial_search_results:)
-kaus.count(index, query = nil)
-kaus.scan(index, request = {}, page_size: 100) { |hit| ... }
-kaus.analyze(index, text, field:, analyzer:)
-kaus.explain(index, id, query:, params:)
+wagon.search(index, request = {}, routing:, search_type:, allow_partial_search_results:)
+wagon.count(index, query = nil)
+wagon.scan(index, request = {}, page_size: 100) { |hit| ... }
+wagon.analyze(index, text, field:, analyzer:)
+wagon.explain(index, id, query:, params:)
 ```
 
 `search` also accepts the request as keywords, so both of these work:
 
 ```ruby
-kaus.search("posts", query: { type: "match_all" }, size: 5)
-kaus.search("posts", { "query" => { "type" => "match_all" }, "size" => 5 })
+wagon.search("posts", query: { type: "match_all" }, size: 5)
+wagon.search("posts", { "query" => { "type" => "match_all" }, "size" => 5 })
 ```
 
 Request keys: `query`, `from`, `size` (default 10), `sort`, `collapse`, `aggs`,
@@ -303,7 +303,7 @@ score with a compiled expression over fast fields, counters, per-request params
 and `now()`:
 
 ```ruby
-kaus.search("posts",
+wagon.search("posts",
   query: {
     type: "script_score",
     mode: "replace",
@@ -329,7 +329,7 @@ Functions: `min max abs exp ln log10 sqrt pow floor ceil round`,
 next few within each group:
 
 ```ruby
-kaus.search("posts", query: { type: "match_all" },
+wagon.search("posts", query: { type: "match_all" },
                      collapse: { field: "author_id", inner_hits: 2 })
 ```
 
@@ -350,7 +350,7 @@ a ranking change ships by re-registering the template rather than by releasing
 every client.
 
 ```ruby
-kaus.put_named_query("home_feed",
+wagon.put_named_query("home_feed",
   index: "posts",
   defaults: { followed: [] },
   template: {
@@ -360,9 +360,9 @@ kaus.put_named_query("home_feed",
     size: 20
   })
 
-kaus.run_named_query("home_feed", user_id: 42)
-kaus.list_named_queries
-kaus.delete_named_query("home_feed")
+wagon.run_named_query("home_feed", user_id: 42)
+wagon.list_named_queries
+wagon.delete_named_query("home_feed")
 ```
 
 Every parameter is parsed into a typed value, bound into `{{placeholders}}` and
@@ -410,14 +410,14 @@ Elasticsearch-compatible surface at `/{index}/_search`, `/_bulk`, `/_cat/*` and
 `/_cluster/health`:
 
 ```ruby
-kaus.raw("POST", "/posts/_search", body: { query: { match_all: {} } }, idempotent: true)
+wagon.raw("POST", "/posts/_search", body: { query: { match_all: {} } }, idempotent: true)
 ```
 
 `raw` parses the answer as JSON. The `_cat` endpoints answer in plain text, so
 use `raw_text` for those:
 
 ```ruby
-kaus.raw_text("GET", "/_cat/indices", idempotent: true)
+wagon.raw_text("GET", "/_cat/indices", idempotent: true)
 ```
 
 `idempotent` defaults to `false` on both. Say `true` only when repeating the
@@ -431,9 +431,9 @@ bundle exec rake test
 ```
 
 Unit tests replace the wire with a recorded transport. The integration suite runs
-against a real `kausd` and is skipped when none is reachable:
+against a real `wagond` and is skipped when none is reachable:
 
 ```bash
-kausd --data-dir /tmp/kaus-sdk-data --addr 127.0.0.1:8099 --engine tantivy --no-cost-limits
-KAUS_URL=http://127.0.0.1:8099 bundle exec rake test
+wagond --data-dir /tmp/wagon-sdk-data --addr 127.0.0.1:8099 --engine tantivy --no-cost-limits
+WAGON_URL=http://127.0.0.1:8099 bundle exec rake test
 ```

@@ -164,7 +164,7 @@ impl CounterDef {
 /// Synonyms are the reason to reach for one:
 ///
 /// ```no_run
-/// # use kaus_client::{AnalyzerDef, Field, IndexSchema};
+/// # use wagon_client::{AnalyzerDef, Field, IndexSchema};
 /// let schema = IndexSchema::new(
 ///     "shop",
 ///     "id",

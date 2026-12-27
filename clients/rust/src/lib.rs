@@ -1,9 +1,9 @@
-//! A Rust client for [kausd](https://github.com/Kaus-search/kausd).
+//! A Rust client for [wagond](https://github.com/wagondb/wagondb).
 //!
 //! ```no_run
-//! use kaus_client::{Client, Field, IndexSchema, Query, SearchRequest};
+//! use wagon_client::{Client, Field, IndexSchema, Query, SearchRequest};
 //!
-//! # async fn example() -> kaus_client::Result<()> {
+//! # async fn example() -> wagon_client::Result<()> {
 //! let client = Client::builder("http://localhost:9200").build()?;
 //!
 //! client
@@ -32,7 +32,7 @@
 //! # }
 //! ```
 //!
-//! # Kaus is not Elasticsearch on the wire
+//! # Wagon is not Elasticsearch on the wire
 //!
 //! Three differences account for most of the trouble when porting, and
 //! this client's types make each of them unrepresentable rather than
@@ -131,7 +131,7 @@ impl ClientBuilder {
     }
 }
 
-/// A client for one kausd endpoint.
+/// A client for one wagond endpoint.
 ///
 /// Cheap to clone: clones share one connection pool, which is what you
 /// want. Build one and keep it.
@@ -189,7 +189,7 @@ impl Client {
             timeout: Duration::from_secs(30),
             retries: 2,
             pool_idle_per_host: DEFAULT_POOL_IDLE_PER_HOST,
-            user_agent: concat!("kaus-client-rust/", env!("CARGO_PKG_VERSION")).to_string(),
+            user_agent: concat!("wagon-client-rust/", env!("CARGO_PKG_VERSION")).to_string(),
         }
     }
 
@@ -350,7 +350,7 @@ impl Client {
 
     /// Apply a list of operations to a document.
     ///
-    /// Note this takes `ops`, not a document: Kaus updates are operational.
+    /// Note this takes `ops`, not a document: Wagon updates are operational.
     pub async fn update(
         &self,
         index: &str,

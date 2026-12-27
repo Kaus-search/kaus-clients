@@ -1,14 +1,14 @@
-# Kaus Go client
+# Wagon Go client
 
-The Go client for [Kaus](https://github.com/Kaus-search/kausd), a search
+The Go client for [Wagon](https://github.com/wagondb/wagondb), a search
 engine for the case where the whole dataset fits on one machine.
 
 ```
-go get github.com/Kaus-search/kaus-clients/clients/go
+go get github.com/wagondb/wagon-clients/clients/go
 ```
 
 ```go
-import kaus "github.com/Kaus-search/kaus-clients/clients/go"
+import wagon "github.com/wagondb/wagon-clients/clients/go"
 ```
 
 Go 1.21 or newer. No dependencies outside the standard library — a client
@@ -26,11 +26,11 @@ import (
 	"fmt"
 	"log"
 
-	kaus "github.com/Kaus-search/kaus-clients/clients/go"
+	wagon "github.com/wagondb/wagon-clients/clients/go"
 )
 
 func main() {
-	c, err := kaus.New("http://localhost:8080")
+	c, err := wagon.New("http://localhost:8080")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -41,38 +41,38 @@ func main() {
 	// id_field must be one of the declared fields, and anything you sort,
 	// aggregate or rank over needs fast: true. Both are the first errors
 	// most people hit.
-	_, err = c.CreateIndex(ctx, "posts", kaus.IndexSchema{
+	_, err = c.CreateIndex(ctx, "posts", wagon.IndexSchema{
 		IDField: "id",
-		Fields: []kaus.FieldDef{
+		Fields: []wagon.FieldDef{
 			{Name: "id", Type: "keyword"},
 			{Name: "title", Type: "text"},
 			{Name: "topic", Type: "keyword", Fast: true},
 		},
-		Counters: []kaus.CounterDef{{Name: "likes", Type: "i64"}},
+		Counters: []wagon.CounterDef{{Name: "likes", Type: "i64"}},
 	})
-	if err != nil && !errors.Is(err, kaus.ErrAlreadyExists) {
+	if err != nil && !errors.Is(err, wagon.ErrAlreadyExists) {
 		log.Fatal(err)
 	}
 
-	_, err = c.Bulk(ctx, "posts", []kaus.BulkOp{
-		kaus.BulkIndex(map[string]any{"id": "1", "title": "the hobbit", "topic": "books"}),
-		kaus.BulkIndex(map[string]any{"id": "2", "title": "a hobbit film", "topic": "film"}),
-	}, kaus.WithRefresh(kaus.RefreshTrue))
+	_, err = c.Bulk(ctx, "posts", []wagon.BulkOp{
+		wagon.BulkIndex(map[string]any{"id": "1", "title": "the hobbit", "topic": "books"}),
+		wagon.BulkIndex(map[string]any{"id": "2", "title": "a hobbit film", "topic": "film"}),
+	}, wagon.WithRefresh(wagon.RefreshTrue))
 	if err != nil {
 		log.Fatal(err)
 	}
 
 	// A like. No read, no merge, no reindex, no commit.
-	if _, err := c.Counters(ctx, "posts", "2", []kaus.CounterOp{
-		kaus.Incr("likes", 1),
+	if _, err := c.Counters(ctx, "posts", "2", []wagon.CounterOp{
+		wagon.Incr("likes", 1),
 	}); err != nil {
 		log.Fatal(err)
 	}
 
-	res, err := c.Search(ctx, "posts", kaus.SearchRequest{
-		Query: kaus.Query{"type": "match", "field": "title", "text": "hobbit"},
-		Size:  kaus.Ptr(10),
-		Sort:  []kaus.SortKey{kaus.SortByExpr(`counter("likes")`, true)},
+	res, err := c.Search(ctx, "posts", wagon.SearchRequest{
+		Query: wagon.Query{"type": "match", "field": "title", "text": "hobbit"},
+		Size:  wagon.Ptr(10),
+		Sort:  []wagon.SortKey{wagon.SortByExpr(`counter("likes")`, true)},
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -85,9 +85,9 @@ func main() {
 
 ## What a client is for
 
-**Connection reuse.** `kaus.Client` holds a pool and is safe for concurrent
+**Connection reuse.** `wagon.Client` holds a pool and is safe for concurrent
 use: make one and share it. A client that opens a TCP connection per search
-spends longer in the handshake than Kaus spends searching — a counter bump
+spends longer in the handshake than Wagon spends searching — a counter bump
 is 0.06 ms on the server's own benchmark, which is less than a loopback
 connect. The default is 32 idle connections per host, not net/http's own
 default of 2, which would make a pooled client behave like an unpooled one
@@ -99,12 +99,12 @@ under any real concurrency. `WithPoolSize` changes it.
 ```go
 res, err := c.Search(ctx, "posts", req)
 switch {
-case errors.Is(err, kaus.ErrIndexNotFound):
+case errors.Is(err, wagon.ErrIndexNotFound):
 	// create it
-case errors.Is(err, kaus.ErrTooCostly):
+case errors.Is(err, wagon.ErrTooCostly):
 	// ask for less; retrying will not help
 case err != nil:
-	var apiErr *kaus.APIError
+	var apiErr *wagon.APIError
 	errors.As(err, &apiErr)
 	log.Printf("%s: %s", apiErr.Type, apiErr.Message)
 }
@@ -137,7 +137,7 @@ becomes the message.
 ## Which calls are retried
 
 Reads and idempotent writes are retried; a write that may already have been
-applied is not. Kaus applies every write as an event on an ordered log,
+applied is not. Wagon applies every write as an event on an ordered log,
 there is no idempotency key in the API, and a connection reset cannot tell
 you whether the request arrived. Repeating an `Incr` gives a number that is
 wrong and that nothing afterwards will correct, so the client fails the call
@@ -165,11 +165,11 @@ fail the same way however many times you send it.
 ## Options
 
 ```go
-c, err := kaus.New("https://search.internal:8080",
-	kaus.WithAuth(kaus.APIKeyAuth("id", "secret")),
-	kaus.WithPoolSize(64),
-	kaus.WithTimeout(5*time.Second),
-	kaus.WithRetry(kaus.RetryPolicy{Retries: 3, Backoff: 50 * time.Millisecond, MaxBackoff: time.Second}),
+c, err := wagon.New("https://search.internal:8080",
+	wagon.WithAuth(wagon.APIKeyAuth("id", "secret")),
+	wagon.WithPoolSize(64),
+	wagon.WithTimeout(5*time.Second),
+	wagon.WithRetry(wagon.RetryPolicy{Retries: 3, Backoff: 50 * time.Millisecond, MaxBackoff: time.Second}),
 )
 ```
 
@@ -185,28 +185,28 @@ c, err := kaus.New("https://search.internal:8080",
 
 ## Pointers in `SearchRequest`
 
-`From`, `Size` and `TrackTotalHits` are pointers, and `kaus.Ptr` builds
+`From`, `Size` and `TrackTotalHits` are pointers, and `wagon.Ptr` builds
 them. `0` and `false` are meaningful values here: a plain `int` with
 `omitempty` would silently drop `from: 0`, and the server would page from
 wherever it defaults to rather than from where you asked.
 
-## The parts of Kaus worth reaching for
+## The parts of Wagon worth reaching for
 
 **Counters** are the engine's reason to exist: a column mutated in place, so
 a like or a view costs no read, no merge, no reindex and no commit, and it
 is read live during scoring.
 
 ```go
-c.Counters(ctx, "posts", "p1", []kaus.CounterOp{kaus.Incr("likes", 1)})
+c.Counters(ctx, "posts", "p1", []wagon.CounterOp{wagon.Incr("likes", 1)})
 ```
 
 **Expression ranking** compiles over fast fields, live counters,
 per-request parameters and `now()`.
 
 ```go
-req := kaus.SearchRequest{
-	Query: kaus.Query{"type": "match", "field": "title", "text": "hobbit"},
-	Sort: []kaus.SortKey{kaus.SortByExpr(
+req := wagon.SearchRequest{
+	Query: wagon.Query{"type": "match", "field": "title", "text": "hobbit"},
+	Sort: []wagon.SortKey{wagon.SortByExpr(
 		`score() * saturation(counter("likes"), 50.0)`, true)},
 	Params: map[string]any{"followed": []string{"u1", "u2"}},
 }
@@ -221,7 +221,7 @@ the sort, so a ranking change ships by re-registering the template rather
 than by releasing every client.
 
 ```go
-c.PutNamedQuery(ctx, "home_feed", kaus.NamedQuery{"index": "posts", "request": req})
+c.PutNamedQuery(ctx, "home_feed", wagon.NamedQuery{"index": "posts", "request": req})
 res, _ := c.RunNamedQuery(ctx, "home_feed", map[string]string{"user": "u1"})
 ```
 
@@ -229,7 +229,7 @@ res, _ := c.RunNamedQuery(ctx, "home_feed", map[string]string{"user": "u1"})
 
 This client wraps the native `/v1` surface. The Elasticsearch-compatible
 surface — `/{index}/_search`, `/_bulk`, `/_cat/*`, `/_search/scroll` — is
-reachable through `Raw` but is not wrapped, because if you are using Kaus
+reachable through `Raw` but is not wrapped, because if you are using Wagon
 through that surface you are probably using an Elasticsearch client already.
 
 ```go
@@ -257,11 +257,11 @@ writes.
 
 ```
 go test ./...                                   # no server needed
-KAUS_URL=http://localhost:8080 go test -tags integration ./...
+WAGON_URL=http://localhost:8080 go test -tags integration ./...
 ```
 
 The unit tests run against `httptest` and cover the retry rule, the error
 mapping, the wire format and connection reuse. The integration tests run the
-round trip against a real `kausd`, including a counter re-rank, because
+round trip against a real `wagond`, including a counter re-rank, because
 every wire-format mistake in this client was found by a live server rather
 than by a unit test.

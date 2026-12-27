@@ -1,9 +1,9 @@
-"""Integration tests against a real ``kausd``.
+"""Integration tests against a real ``wagond``.
 
-Skipped unless one is reachable. Point ``KAUS_URL`` at it; the default is
+Skipped unless one is reachable. Point ``WAGON_URL`` at it; the default is
 ``http://127.0.0.1:8099``.
 
-    kausd --data-dir /tmp/kaus-sdk-data --addr 127.0.0.1:8099 \
+    wagond --data-dir /tmp/wagon-sdk-data --addr 127.0.0.1:8099 \
           --engine tantivy --no-cost-limits
 """
 
@@ -14,31 +14,31 @@ import time
 
 import pytest
 
-from kaus_client import (
+from wagon_client import (
     AsyncClient,
     Client,
     DocNotFound,
     IndexNotFound,
-    KausAPIError,
+    WagonAPIError,
     analyzer,
     counter,
     field,
     incr,
 )
 
-URL = os.environ.get("KAUS_URL", "http://127.0.0.1:8099")
+URL = os.environ.get("WAGON_URL", "http://127.0.0.1:8099")
 
 
 def _reachable() -> bool:
     try:
-        with Client(URL, timeout=1.0, retry=__import__("kaus_client").RetryPolicy(retries=0)) as c:
+        with Client(URL, timeout=1.0, retry=__import__("wagon_client").RetryPolicy(retries=0)) as c:
             c.health()
         return True
     except Exception:
         return False
 
 
-pytestmark = pytest.mark.skipif(not _reachable(), reason=f"no kausd at {URL}")
+pytestmark = pytest.mark.skipif(not _reachable(), reason=f"no wagond at {URL}")
 
 SCHEMA = {
     "id_field": "id",
@@ -55,7 +55,7 @@ SCHEMA = {
 
 
 @pytest.fixture(scope="module")
-def kaus():
+def wagon():
     name = f"py_sdk_{int(time.time() * 1000)}"
     with Client(URL, max_connections=4) as client:
         client.create_index(name, SCHEMA)
@@ -65,8 +65,8 @@ def kaus():
             client.delete_index(name)
 
 
-def test_create_is_a_noop_when_the_schema_is_identical(kaus):
-    client, index = kaus
+def test_create_is_a_noop_when_the_schema_is_identical(wagon):
+    client, index = wagon
     again = client.create_index(index, SCHEMA)
     assert again["created"] is False
     assert index in client.list_indices()
@@ -74,8 +74,8 @@ def test_create_is_a_noop_when_the_schema_is_identical(kaus):
     assert not client.index_exists(index + "_nope")
 
 
-def test_index_and_search(kaus):
-    client, index = kaus
+def test_index_and_search(wagon):
+    client, index = wagon
     ack = client.index_document(
         index,
         {
@@ -98,8 +98,8 @@ def test_index_and_search(kaus):
     assert found["hits"][0]["source"]["title"] == "Hello world"
 
 
-def test_a_counter_changes_the_ranking_without_a_reindex(kaus):
-    client, index = kaus
+def test_a_counter_changes_the_ranking_without_a_reindex(wagon):
+    client, index = wagon
     client.index_document(
         index,
         {
@@ -129,8 +129,8 @@ def test_a_counter_changes_the_ranking_without_a_reindex(kaus):
     assert ranked["hits"][0]["score"] > ranked["hits"][1]["score"]
 
 
-def test_counter_sets_and_params_reach_the_expression(kaus):
-    client, index = kaus
+def test_counter_sets_and_params_reach_the_expression(wagon):
+    client, index = wagon
     client.counters(index, "p1", [{"kind": "add_to_set", "name": "liked_by", "values": [7, 9]}])
     out = client.search(
         index,
@@ -146,8 +146,8 @@ def test_counter_sets_and_params_reach_the_expression(kaus):
     assert [h["id"] for h in out["hits"]] == ["p1"]
 
 
-def test_update_and_upsert(kaus):
-    client, index = kaus
+def test_update_and_upsert(wagon):
+    client, index = wagon
     out = client.update(
         index,
         "p3",
@@ -166,8 +166,8 @@ def test_update_and_upsert(kaus):
     assert client.get_document(index, "p3")["source"]["published"] is True
 
 
-def test_bulk_reports_a_result_per_item(kaus):
-    client, index = kaus
+def test_bulk_reports_a_result_per_item(wagon):
+    client, index = wagon
     out = client.bulk(
         index,
         [
@@ -181,8 +181,8 @@ def test_bulk_reports_a_result_per_item(kaus):
     assert [i["item"] for i in out["items"]] == [0, 1, 2]
 
 
-def test_bulk_fails_one_item_without_failing_the_batch(kaus):
-    client, index = kaus
+def test_bulk_fails_one_item_without_failing_the_batch(wagon):
+    client, index = wagon
     out = client.bulk(
         index,
         [
@@ -196,8 +196,8 @@ def test_bulk_fails_one_item_without_failing_the_batch(kaus):
     assert out["items"][1]["error"]["type"]
 
 
-def test_count_mget_and_the_document_store(kaus):
-    client, index = kaus
+def test_count_mget_and_the_document_store(wagon):
+    client, index = wagon
     assert client.count(index, {"type": "term", "field": "published", "value": True})["count"] >= 3
 
     many = client.mget(index, ["p1", "missing"])
@@ -209,8 +209,8 @@ def test_count_mget_and_the_document_store(kaus):
         client.get_document(index, "missing")
 
 
-def test_collapse_and_aggregations(kaus):
-    client, index = kaus
+def test_collapse_and_aggregations(wagon):
+    client, index = wagon
     collapsed = client.search(
         index,
         {
@@ -238,8 +238,8 @@ def test_collapse_and_aggregations(kaus):
     assert "authors" in agg["aggs"]
 
 
-def test_analyze_and_explain(kaus):
-    client, index = kaus
+def test_analyze_and_explain(wagon):
+    client, index = wagon
     tokens = client.analyze(index, "Hello World", field="title")
     assert [t["token"] for t in tokens["tokens"]] == ["hello", "world"]
 
@@ -247,8 +247,8 @@ def test_analyze_and_explain(kaus):
     assert why["matched"] is True
 
 
-def test_named_queries(kaus):
-    client, index = kaus
+def test_named_queries(wagon):
+    client, index = wagon
     name = f"{index}_feed"
     client.put_named_query(
         name,
@@ -273,23 +273,23 @@ def test_named_queries(kaus):
     assert client.delete_named_query(name)["deleted"] is True
 
 
-def test_scan_pages_with_a_cursor(kaus):
-    client, index = kaus
+def test_scan_pages_with_a_cursor(wagon):
+    client, index = wagon
     ids = [hit["id"] for hit in client.scan(index, {"query": {"type": "match_all"}}, page_size=2)]
     assert len(ids) >= 5
     assert len(set(ids)) == len(ids)
 
 
-def test_errors_carry_the_server_type(kaus):
-    client, index = kaus
+def test_errors_carry_the_server_type(wagon):
+    client, index = wagon
     with pytest.raises(IndexNotFound):
         client.search(index + "_nope")
 
-    with pytest.raises(KausAPIError) as caught:
+    with pytest.raises(WagonAPIError) as caught:
         client.index_document(index, {"id": "p1"}, if_version=0)
     assert caught.value.status == 409
 
-    with pytest.raises(KausAPIError) as caught:
+    with pytest.raises(WagonAPIError) as caught:
         client.search(
             index,
             {"query": {"type": "script_score", "query": {"type": "match_all"}, "expr": "nope("}},
@@ -297,8 +297,8 @@ def test_errors_carry_the_server_type(kaus):
     assert caught.value.status == 400
 
 
-def test_operations(kaus):
-    client, _index = kaus
+def test_operations(wagon):
+    client, _index = wagon
     assert client.health()["status"] == "ok"
     assert client.ready()["ready"] is True
     assert client.cluster_health()["status"] == "green"
@@ -312,15 +312,15 @@ def test_operations(kaus):
     assert "# HELP" in client.metrics() or "# TYPE" in client.metrics()
 
 
-def test_delete_and_snapshot(kaus):
-    client, index = kaus
+def test_delete_and_snapshot(wagon):
+    client, index = wagon
     assert client.delete_document(index, "b2", refresh=True)["result"] == "deleted"
     assert client.try_get_document(index, "b2") is None
     assert client.snapshot()["snapshot"]
 
 
-async def test_the_async_client_against_a_real_server(kaus):
-    _client, index = kaus
+async def test_the_async_client_against_a_real_server(wagon):
+    _client, index = wagon
     async with AsyncClient(URL) as client:
         out = await client.search(index, {"query": {"type": "match_all"}, "size": 1})
         assert out["total"] >= 1
@@ -329,8 +329,8 @@ async def test_the_async_client_against_a_real_server(kaus):
         assert len(got) >= 1
 
 
-def test_the_escape_hatch_reaches_the_elasticsearch_surface(kaus):
-    client, index = kaus
+def test_the_escape_hatch_reaches_the_elasticsearch_surface(wagon):
+    client, index = wagon
     es = client.raw("POST", f"/{index}/_search", json={"query": {"match_all": {}}}, idempotent=True)
     assert es["hits"]["total"]["value"] >= 1
 
@@ -349,7 +349,7 @@ def test_a_dense_vector_field_round_trips_through_knn():
     declare the field it needed.
     """
     if not _reachable():
-        pytest.skip(f"no kausd at {URL}")
+        pytest.skip(f"no wagond at {URL}")
     index = f"py_vec_{int(time.time() * 1000)}"
     with Client(URL) as client:
         client.create_index(
@@ -391,7 +391,7 @@ def test_a_field_can_be_indexed_without_being_stored():
     read path. This is the client-side half of that fix.
     """
     if not _reachable():
-        pytest.skip(f"no kausd at {URL}")
+        pytest.skip(f"no wagond at {URL}")
     index = f"py_stored_{int(time.time() * 1000)}"
     with Client(URL) as client:
         client.create_index(
@@ -431,7 +431,7 @@ def test_highlight_rerank_and_source_exclude():
     reach for anyone type-checking their code.
     """
     if not _reachable():
-        pytest.skip(f"no kausd at {URL}")
+        pytest.skip(f"no wagond at {URL}")
     index = f"py_hl_{int(time.time() * 1000)}"
     with Client(URL) as client:
         client.create_index(
@@ -515,7 +515,7 @@ def test_synonyms_expand_at_index_time():
     is indexed, not when it is searched.
     """
     if not _reachable():
-        pytest.skip(f"no kausd at {URL}")
+        pytest.skip(f"no wagond at {URL}")
     index = f"py_syn_{int(time.time() * 1000)}"
     with Client(URL) as client:
         client.create_index(

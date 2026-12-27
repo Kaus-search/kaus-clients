@@ -9,22 +9,22 @@ from typing import Any, Optional
 import httpx
 import pytest
 
-from kaus_client import (
+from wagon_client import (
     AsyncClient,
     Client,
     ConnectionFailed,
     DocNotFound,
     Forbidden,
     IndexNotFound,
-    KausAPIError,
     NotLeader,
     QueryNotFound,
     RetryPolicy,
     TooManyRequests,
     VersionConflict,
+    WagonAPIError,
     incr,
 )
-from kaus_client.errors import error_from_response
+from wagon_client.errors import error_from_response
 
 
 class Recorder:
@@ -57,15 +57,15 @@ def answer(status: int, body: Any, headers: Optional[dict] = None):
 def client_with(answers: list[Any], **kwargs: Any) -> tuple[Client, Recorder]:
     rec = Recorder(answers)
     kwargs.setdefault("retry", RetryPolicy(retries=2, backoff=0.001, max_backoff=0.002))
-    return Client("http://kaus.invalid:8080", transport=rec.sync(), **kwargs), rec
+    return Client("http://wagon.invalid:8080", transport=rec.sync(), **kwargs), rec
 
 
 # ------------------------------------------------------------------ routes ---
 
 
 def test_create_index_fills_the_name_from_the_path():
-    kaus, rec = client_with([answer(201, {"acknowledged": True, "index": "posts", "created": True})])
-    out = kaus.create_index("posts", {"fields": [{"name": "id", "type": "keyword"}]})
+    wagon, rec = client_with([answer(201, {"acknowledged": True, "index": "posts", "created": True})])
+    out = wagon.create_index("posts", {"fields": [{"name": "id", "type": "keyword"}]})
     assert rec.calls[0].method == "PUT"
     assert rec.calls[0].url.path == "/v1/indices/posts"
     assert json.loads(rec.calls[0].content)["name"] == "posts"
@@ -73,16 +73,16 @@ def test_create_index_fills_the_name_from_the_path():
 
 
 def test_index_document_sends_refresh_and_if_version():
-    kaus, rec = client_with([answer(201, {"index": "posts", "id": "p1", "result": "created"})])
-    kaus.index_document("posts", {"id": "p1", "title": "Hello"}, refresh=True, if_version=0)
+    wagon, rec = client_with([answer(201, {"index": "posts", "id": "p1", "result": "created"})])
+    wagon.index_document("posts", {"id": "p1", "title": "Hello"}, refresh=True, if_version=0)
     url = rec.calls[0].url
     assert url.params["refresh"] == "true"
     assert url.params["if_version"] == "0"
 
 
 def test_wait_for_is_spelled_the_way_the_server_parses_it():
-    kaus, rec = client_with([answer(200, {})])
-    kaus.counters("posts", "p1", [incr("likes")], refresh="wait_for")
+    wagon, rec = client_with([answer(200, {})])
+    wagon.counters("posts", "p1", [incr("likes")], refresh="wait_for")
     assert rec.calls[0].url.params["refresh"] == "wait_for"
     assert json.loads(rec.calls[0].content) == {
         "id": "p1",
@@ -91,8 +91,8 @@ def test_wait_for_is_spelled_the_way_the_server_parses_it():
 
 
 def test_bulk_sends_ndjson_not_a_json_array():
-    kaus, rec = client_with([answer(200, {"took_ms": 1, "errors": False, "items": []})])
-    kaus.bulk(
+    wagon, rec = client_with([answer(200, {"took_ms": 1, "errors": False, "items": []})])
+    wagon.bulk(
         "posts",
         [
             {"op": "index", "doc": {"id": "a"}},
@@ -105,27 +105,27 @@ def test_bulk_sends_ndjson_not_a_json_array():
 
 
 def test_bulk_with_no_operations_is_a_client_side_error():
-    kaus, _ = client_with([answer(200, {})])
+    wagon, _ = client_with([answer(200, {})])
     with pytest.raises(ValueError):
-        kaus.bulk("posts", [])
+        wagon.bulk("posts", [])
 
 
 def test_search_fills_the_index_into_the_body():
-    kaus, rec = client_with([answer(200, {"took_ms": 0, "total": 0, "timed_out": False, "hits": []})])
-    kaus.search("posts", {"query": {"type": "match_all"}}, routing="tenant-1")
+    wagon, rec = client_with([answer(200, {"took_ms": 0, "total": 0, "timed_out": False, "hits": []})])
+    wagon.search("posts", {"query": {"type": "match_all"}}, routing="tenant-1")
     assert json.loads(rec.calls[0].content)["index"] == "posts"
     assert rec.calls[0].url.params["routing"] == "tenant-1"
 
 
 def test_path_segments_are_escaped():
-    kaus, rec = client_with([answer(200, {})])
-    kaus.get_document("my index", "a/b")
+    wagon, rec = client_with([answer(200, {})])
+    wagon.get_document("my index", "a/b")
     assert rec.calls[0].url.raw_path.decode() == "/v1/indices/my%20index/_doc/a%2Fb"
 
 
 def test_list_backups_asks_for_all_because_the_server_ignores_the_name():
-    kaus, rec = client_with([answer(200, {"snapshots": []})])
-    kaus.list_backups("backups")
+    wagon, rec = client_with([answer(200, {"snapshots": []})])
+    wagon.list_backups("backups")
     assert rec.calls[0].url.path == "/v1/_snapshot/backups/_all"
 
 
@@ -133,37 +133,37 @@ def test_list_backups_asks_for_all_because_the_server_ignores_the_name():
 
 
 def test_index_not_found_carries_type_and_status():
-    kaus, _ = client_with(
+    wagon, _ = client_with(
         [answer(404, {"error": {"type": "index_not_found", "message": "index not found: no"}})]
     )
     with pytest.raises(IndexNotFound) as caught:
-        kaus.search("no")
+        wagon.search("no")
     assert caught.value.type == "index_not_found"
     assert caught.value.status == 404
     assert "index not found: no" in str(caught.value)
 
 
 def test_version_conflict():
-    kaus, _ = client_with(
+    wagon, _ = client_with(
         [answer(409, {"error": {"type": "version_conflict", "message": "version conflict on p1"}})]
     )
     with pytest.raises(VersionConflict):
-        kaus.index_document("posts", {"id": "p1"}, if_version=3)
+        wagon.index_document("posts", {"id": "p1"}, if_version=3)
 
 
 def test_a_non_json_error_body_still_becomes_a_typed_error():
-    kaus, _ = client_with([answer(502, "<html>bad gateway</html>")], retry=RetryPolicy(retries=0))
-    with pytest.raises(KausAPIError) as caught:
-        kaus.list_indices()
+    wagon, _ = client_with([answer(502, "<html>bad gateway</html>")], retry=RetryPolicy(retries=0))
+    with pytest.raises(WagonAPIError) as caught:
+        wagon.list_indices()
     assert caught.value.status == 502
     assert caught.value.type == "internal"
 
 
 def test_try_get_document_returns_none_and_reraises_anything_else():
-    kaus, _ = client_with(
+    wagon, _ = client_with(
         [answer(404, {"error": {"type": "doc_not_found", "message": "document not found: x"}})]
     )
-    assert kaus.try_get_document("posts", "x") is None
+    assert wagon.try_get_document("posts", "x") is None
 
     other, _ = client_with([answer(403, {"error": {"type": "forbidden", "message": "no"}})])
     with pytest.raises(Forbidden):
@@ -171,82 +171,82 @@ def test_try_get_document_returns_none_and_reraises_anything_else():
 
 
 def test_get_document_raises_rather_than_returning_found_false():
-    kaus, _ = client_with(
+    wagon, _ = client_with(
         [answer(404, {"error": {"type": "doc_not_found", "message": "document not found: x"}})]
     )
     with pytest.raises(DocNotFound):
-        kaus.get_document("posts", "x")
+        wagon.get_document("posts", "x")
 
 
 # ------------------------------------------------------------------- retry ---
 
 
 def test_a_read_is_retried_on_503():
-    kaus, rec = client_with(
+    wagon, rec = client_with(
         [
             answer(503, {"error": {"type": "internal", "message": "starting"}}),
             answer(200, {"indices": ["posts"]}),
         ]
     )
-    assert kaus.list_indices() == ["posts"]
+    assert wagon.list_indices() == ["posts"]
     assert len(rec.calls) == 2
 
 
 def test_a_read_is_retried_on_a_connection_failure():
-    kaus, rec = client_with(
+    wagon, rec = client_with(
         [
             httpx.ConnectError("connection refused"),
             answer(200, {"took_ms": 0, "total": 0, "timed_out": False, "hits": []}),
         ]
     )
-    kaus.search("posts")
+    wagon.search("posts")
     assert len(rec.calls) == 2
 
 
 def test_a_counter_bump_is_never_retried_even_on_a_connection_failure():
-    kaus, rec = client_with([httpx.ConnectError("reset")])
+    wagon, rec = client_with([httpx.ConnectError("reset")])
     with pytest.raises(ConnectionFailed):
-        kaus.counters("posts", "p1", [incr("likes")])
+        wagon.counters("posts", "p1", [incr("likes")])
     assert len(rec.calls) == 1, "an incr that may have been applied must not be repeated"
 
 
 def test_a_bulk_is_never_retried_on_503():
-    kaus, rec = client_with([answer(503, {"error": {"type": "internal", "message": "busy"}})])
-    with pytest.raises(KausAPIError):
-        kaus.bulk("posts", [{"op": "index", "doc": {"id": "a"}}])
+    wagon, rec = client_with([answer(503, {"error": {"type": "internal", "message": "busy"}})])
+    with pytest.raises(WagonAPIError):
+        wagon.bulk("posts", [{"op": "index", "doc": {"id": "a"}}])
     assert len(rec.calls) == 1
 
 
 def test_a_delete_is_retried_because_deleting_twice_is_the_same_state():
-    kaus, rec = client_with(
+    wagon, rec = client_with(
         [
             answer(503, {"error": {"type": "internal", "message": "busy"}}),
             answer(200, {"index": "posts", "id": "p1", "result": "deleted", "offset": 9}),
         ]
     )
-    kaus.delete_document("posts", "p1")
+    wagon.delete_document("posts", "p1")
     assert len(rec.calls) == 2
 
 
 def test_a_400_is_not_retried():
-    kaus, rec = client_with([answer(400, {"error": {"type": "bad_request", "message": "no"}})])
-    with pytest.raises(KausAPIError):
-        kaus.list_indices()
+    wagon, rec = client_with([answer(400, {"error": {"type": "bad_request", "message": "no"}})])
+    with pytest.raises(WagonAPIError):
+        wagon.list_indices()
     assert len(rec.calls) == 1
 
 
 def test_retries_give_up_after_the_configured_count():
-    kaus, rec = client_with(
+    wagon, rec = client_with(
         [answer(500, {"error": {"type": "internal", "message": "no"}})],
         retry=RetryPolicy(retries=3, backoff=0.001, max_backoff=0.001),
     )
-    with pytest.raises(KausAPIError):
-        kaus.list_indices()
+    with pytest.raises(WagonAPIError):
+        wagon.list_indices()
     assert len(rec.calls) == 4
 
 
 def test_retry_after_on_429_is_read_into_the_error():
-    kaus, _ = client_with(
+    wagon, _ = client_with(
         [
             answer(
                 429,
@@ -257,7 +257,7 @@ def test_retry_after_on_429_is_read_into_the_error():
         retry=RetryPolicy(retries=0),
     )
     with pytest.raises(TooManyRequests) as caught:
-        kaus.list_indices()
+        wagon.list_indices()
     assert caught.value.retry_after == 1.0
 
 
@@ -267,8 +267,8 @@ def test_retry_after_on_429_is_read_into_the_error():
 def test_api_key_credentials_become_a_base64_apikey_header():
     import base64
 
-    kaus, rec = client_with([answer(200, {"indices": []})], api_key=("ingest", "s3cret"))
-    kaus.list_indices()
+    wagon, rec = client_with([answer(200, {"indices": []})], api_key=("ingest", "s3cret"))
+    wagon.list_indices()
     expected = "ApiKey " + base64.b64encode(b"ingest:s3cret").decode()
     assert rec.calls[0].headers["authorization"] == expected
 
@@ -276,8 +276,8 @@ def test_api_key_credentials_become_a_base64_apikey_header():
 def test_basic_credentials_become_a_base64_basic_header():
     import base64
 
-    kaus, rec = client_with([answer(200, {"indices": []})], basic_auth=("ops", "pw"))
-    kaus.list_indices()
+    wagon, rec = client_with([answer(200, {"indices": []})], basic_auth=("ops", "pw"))
+    wagon.list_indices()
     assert rec.calls[0].headers["authorization"] == "Basic " + base64.b64encode(b"ops:pw").decode()
 
 
@@ -285,14 +285,14 @@ def test_basic_credentials_become_a_base64_basic_header():
 
 
 def test_scan_follows_the_cursor():
-    kaus, rec = client_with(
+    wagon, rec = client_with(
         [
             answer(200, {"took_ms": 0, "total": 3, "timed_out": False, "hits": [{"id": "a"}], "cursor": "c1"}),
             answer(200, {"took_ms": 0, "total": 3, "timed_out": False, "hits": [{"id": "b"}], "cursor": "c2"}),
             answer(200, {"took_ms": 0, "total": 3, "timed_out": False, "hits": []}),
         ]
     )
-    assert [h["id"] for h in kaus.scan("posts", page_size=1)] == ["a", "b"]
+    assert [h["id"] for h in wagon.scan("posts", page_size=1)] == ["a", "b"]
     assert json.loads(rec.calls[0].content)["cursor"] == ""
     assert json.loads(rec.calls[1].content)["cursor"] == "c1"
 
@@ -302,30 +302,30 @@ def test_scan_follows_the_cursor():
 
 async def test_async_client_mirrors_the_sync_one():
     rec = Recorder([answer(200, {"indices": ["posts"]})])
-    async with AsyncClient("http://kaus.invalid:8080", transport=rec.asyncs()) as kaus:
-        assert await kaus.list_indices() == ["posts"]
+    async with AsyncClient("http://wagon.invalid:8080", transport=rec.asyncs()) as wagon:
+        assert await wagon.list_indices() == ["posts"]
 
 
 async def test_async_counters_are_not_retried():
     rec = Recorder([httpx.ConnectError("reset")])
     async with AsyncClient(
-        "http://kaus.invalid:8080",
+        "http://wagon.invalid:8080",
         transport=rec.asyncs(),
         retry=RetryPolicy(retries=2, backoff=0.001),
-    ) as kaus:
+    ) as wagon:
         with pytest.raises(ConnectionFailed):
-            await kaus.counters("posts", "p1", [incr("likes")])
+            await wagon.counters("posts", "p1", [incr("likes")])
     assert len(rec.calls) == 1
 
 
 async def test_async_reads_are_retried():
     rec = Recorder([httpx.ConnectError("reset"), answer(200, {"indices": []})])
     async with AsyncClient(
-        "http://kaus.invalid:8080",
+        "http://wagon.invalid:8080",
         transport=rec.asyncs(),
         retry=RetryPolicy(retries=2, backoff=0.001),
-    ) as kaus:
-        assert await kaus.list_indices() == []
+    ) as wagon:
+        assert await wagon.list_indices() == []
     assert len(rec.calls) == 2
 
 
@@ -336,12 +336,12 @@ async def test_async_scan_follows_the_cursor():
             answer(200, {"took_ms": 0, "total": 2, "timed_out": False, "hits": []}),
         ]
     )
-    async with AsyncClient("http://kaus.invalid:8080", transport=rec.asyncs()) as kaus:
-        got = [hit["id"] async for hit in kaus.scan("posts", page_size=1)]
+    async with AsyncClient("http://wagon.invalid:8080", transport=rec.asyncs()) as wagon:
+        got = [hit["id"] async for hit in wagon.scan("posts", page_size=1)]
     assert got == ["a"]
 
 
-def _mk(status: int, body: dict[str, Any]) -> KausAPIError:
+def _mk(status: int, body: dict[str, Any]) -> WagonAPIError:
     return error_from_response(
         status=status, method="POST", path="/p", text=json.dumps(body)
     )

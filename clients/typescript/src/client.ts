@@ -1,7 +1,7 @@
 /**
  * The client.
  *
- * One `KausClient` owns one connection pool. Make it once and keep it: that is
+ * One `WagonClient` owns one connection pool. Make it once and keep it: that is
  * the whole reason this package exists rather than a handful of `fetch` calls.
  */
 
@@ -48,7 +48,7 @@ import type {
   WriteResponse,
 } from './types.js';
 
-export type KausClientOptions = TransportOptions;
+export type WagonClientOptions = TransportOptions;
 
 /** Extra query parameters the native search route accepts. */
 export interface SearchOptions {
@@ -58,7 +58,7 @@ export interface SearchOptions {
   searchType?: 'dfs_query_then_fetch' | 'query_then_fetch';
   /**
    * Answer from the nodes that replied when one did not. Elasticsearch defaults
-   * this to true; Kaus defaults it to false, and so does this client.
+   * this to true; Wagon defaults it to false, and so does this client.
    */
   allowPartialSearchResults?: boolean;
   timeoutMs?: number;
@@ -76,10 +76,10 @@ function writeQuery(options?: WriteOptions): Record<string, string | number | un
 
 const enc = encodeURIComponent;
 
-export class KausClient {
+export class WagonClient {
   private readonly transport: Transport;
 
-  constructor(options: KausClientOptions | string) {
+  constructor(options: WagonClientOptions | string) {
     this.transport = new Transport(typeof options === 'string' ? { url: options } : options);
   }
 
@@ -204,7 +204,7 @@ export class KausClient {
   /**
    * `POST /v1/indices/{index}/_counters` — in-place counter ops.
    *
-   * The thing Kaus is for: a like or a view mutates a column, with no reindex
+   * The thing Wagon is for: a like or a view mutates a column, with no reindex
    * and no commit. Never retried — `incr` applied twice is a wrong number that
    * nothing afterwards will correct.
    */

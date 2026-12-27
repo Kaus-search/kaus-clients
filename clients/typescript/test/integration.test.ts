@@ -1,22 +1,22 @@
 /**
- * Integration tests against a real `kausd`.
+ * Integration tests against a real `wagond`.
  *
- * Skipped unless one is reachable. Point `KAUS_URL` at it; the default is
+ * Skipped unless one is reachable. Point `WAGON_URL` at it; the default is
  * `http://127.0.0.1:8099`, which is what the repo README tells you to start.
  *
- *   kausd --data-dir /tmp/kaus-sdk-data --addr 127.0.0.1:8099 \
+ *   wagond --data-dir /tmp/wagon-sdk-data --addr 127.0.0.1:8099 \
  *         --engine tantivy --no-cost-limits
  */
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { KausClient, incr } from '../src/index.js';
+import { WagonClient, incr } from '../src/index.js';
 import type { IndexSchema } from '../src/index.js';
 
-const URL_ = process.env.KAUS_URL ?? 'http://127.0.0.1:8099';
+const URL_ = process.env.WAGON_URL ?? 'http://127.0.0.1:8099';
 
 async function reachable(): Promise<boolean> {
-  const probe = new KausClient({ url: URL_, timeoutMs: 1000, retry: { retries: 0 } });
+  const probe = new WagonClient({ url: URL_, timeoutMs: 1000, retry: { retries: 0 } });
   try {
     await probe.health();
     return true;
@@ -45,9 +45,9 @@ const SCHEMA: IndexSchema = {
 
 const up = await reachable();
 
-test('integration', { skip: up ? false : `no kausd at ${URL_}` }, async (t) => {
+test('integration', { skip: up ? false : `no wagond at ${URL_}` }, async (t) => {
   const index = `ts_sdk_${Date.now()}`;
-  const client = new KausClient({ url: URL_, maxSockets: 4 });
+  const client = new WagonClient({ url: URL_, maxSockets: 4 });
   t.after(async () => {
     try {
       await client.deleteIndex(index);
@@ -346,8 +346,8 @@ test('integration', { skip: up ? false : `no kausd at ${URL_}` }, async (t) => {
  * can reach. Vector search was unreachable from this client entirely: no
  * `knn` to ask with and no `dense_vector` to declare.
  */
-test('vectors and the rest of the aggregations', { skip: up ? false : `no kausd at ${URL_}` }, async (t) => {
-  const client = new KausClient({ url: URL_, maxSockets: 4 });
+test('vectors and the rest of the aggregations', { skip: up ? false : `no wagond at ${URL_}` }, async (t) => {
+  const client = new WagonClient({ url: URL_, maxSockets: 4 });
 
   await t.test('a dense_vector field round trips through knn', async () => {
     const index = `ts_vec_${Date.now()}`;

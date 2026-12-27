@@ -1,7 +1,7 @@
 {
-  "name": "@kaus-search/client",
+  "name": "@wagondb/client",
   "version": "0.1.0",
-  "description": "Client for the Kaus search engine: counters, expression ranking, collapse and the native /v1 API.",
+  "description": "Client for the Wagon search engine: counters, expression ranking, collapse and the native /v1 API.",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/src/index.js",
@@ -22,15 +22,15 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Kaus-search/kaus-clients.git",
+    "url": "git+https://github.com/wagondb/wagon-clients.git",
     "directory": "clients/typescript"
   },
-  "homepage": "https://github.com/Kaus-search/kaus-clients/tree/main/clients/typescript",
+  "homepage": "https://github.com/wagondb/wagon-clients/tree/main/clients/typescript",
   "bugs": {
-    "url": "https://github.com/Kaus-search/kaus-clients/issues"
+    "url": "https://github.com/wagondb/wagon-clients/issues"
   },
   "keywords": [
-    "kaus",
+    "wagon",
     "search",
     "search-engine",
     "ranking",

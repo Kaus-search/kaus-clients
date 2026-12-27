@@ -8,7 +8,7 @@
 
 use std::fmt;
 
-/// An error from a Kaus call.
+/// An error from a Wagon call.
 #[derive(Debug)]
 pub enum Error {
     /// The index does not exist.
@@ -63,7 +63,7 @@ pub enum Error {
 
 /// The server's own account of a failure.
 ///
-/// kausd wraps it: `{"error": {"type": "bad_request", "message": "..."}}`.
+/// wagond wraps it: `{"error": {"type": "bad_request", "message": "..."}}`.
 /// Reading `type` and `reason` off the top level -- the Elasticsearch
 /// shape -- parses without complaint and leaves both fields empty, which
 /// is how a client ends up reporting `HTTP 400` and nothing else while the
@@ -80,7 +80,7 @@ pub struct ApiError {
     pub body: String,
 }
 
-/// The envelope kausd actually sends.
+/// The envelope wagond actually sends.
 #[derive(Debug, Default, serde::Deserialize)]
 struct Envelope {
     #[serde(default)]

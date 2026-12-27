@@ -1,4 +1,4 @@
-package kaus
+package wagon
 
 import (
 	"bytes"
@@ -70,7 +70,7 @@ func (c *Client) Index(ctx context.Context, index string, doc any, opts ...Write
 // and nothing afterwards corrects it.
 func (c *Client) Update(ctx context.Context, index, id string, ops []UpdateOp, upsert map[string]any, opts ...WriteOption) (*WriteResponse, error) {
 	if len(ops) == 0 {
-		return nil, errors.New("kaus: Update needs at least one operation")
+		return nil, errors.New("wagon: Update needs at least one operation")
 	}
 	o := collectWrite(opts)
 	payload := map[string]any{"id": id, "ops": ops}
@@ -98,13 +98,13 @@ func (c *Client) Update(ctx context.Context, index, id string, ops []UpdateOp, u
 // This is the engine's reason to exist: a like or a view costs no read, no
 // merge, no reindex and no commit, and it is read live during scoring.
 //
-//	_, err := c.Counters(ctx, "posts", "p1", []kaus.CounterOp{kaus.Incr("likes", 1)})
+//	_, err := c.Counters(ctx, "posts", "p1", []wagon.CounterOp{wagon.Incr("likes", 1)})
 //
 // NOT retried. Repeating an incr gives a number that is wrong and that
 // nothing afterwards will correct.
 func (c *Client) Counters(ctx context.Context, index, id string, ops []CounterOp, opts ...WriteOption) (*WriteResponse, error) {
 	if len(ops) == 0 {
-		return nil, errors.New("kaus: Counters needs at least one operation")
+		return nil, errors.New("wagon: Counters needs at least one operation")
 	}
 	o := collectWrite(opts)
 	body, err := encodeJSON(map[string]any{"id": id, "ops": ops})
@@ -216,7 +216,7 @@ func BulkDocDelete(id string) BulkOp {
 // before a reset are applied.
 func (c *Client) Bulk(ctx context.Context, index string, ops []BulkOp, opts ...WriteOption) (*BulkResponse, error) {
 	if len(ops) == 0 {
-		return nil, errors.New("kaus: Bulk needs at least one operation")
+		return nil, errors.New("wagon: Bulk needs at least one operation")
 	}
 	o := collectWrite(opts)
 
@@ -258,7 +258,7 @@ func (c *Client) Get(ctx context.Context, index, id string) (*GetDocResponse, er
 // Mget reads many documents in one request.
 func (c *Client) Mget(ctx context.Context, index string, ids []string) (*MgetResponse, error) {
 	if len(ids) == 0 {
-		return nil, errors.New("kaus: Mget needs at least one id")
+		return nil, errors.New("wagon: Mget needs at least one id")
 	}
 	body, err := encodeJSON(map[string]any{"ids": ids})
 	if err != nil {
